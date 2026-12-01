@@ -68,6 +68,8 @@ If a folder has moved, Locate folder reconnects the existing repository identity
 
 Chat titles use the provider’s thread name when available (including Codex name updates), with the first user message as the fallback. Naming a chat does not launch a separate Claude request. Saved provider-error titles are repaired from the transcript when the workspace loads, including unopened chats.
 
+Codex's workflow instructions require following running work through its result and investigating recoverable failures before ending an implementation task. Explicit background requests and handoffs that require the agent to exit remain exceptions. If an ordinary chat ends after a tool call without a final response, Inferay makes one recovery turn that allows unfinished work to continue. Normal final answers end the turn; Inferay does not independently verify that the user's task is complete or automatically restart every answer.
+
 ## Project navigation
 
 Each workspace tab has a × control that closes the tab without deleting its project, chats or files. Closed tabs stay closed after restart. Closing the last tab shows a picker for reopening saved projects.
