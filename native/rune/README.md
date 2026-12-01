@@ -74,6 +74,8 @@ Native highlighting uses Syntect's Oniguruma engine and matching bundled grammar
 
 For a renamed file (staged, unstaged or in history), the diff header shows the original path dimmed, an arrow, then the current path; the file row's label names both.
 
+Markdown files (`.md`, `.mdx`, `.markdown`) add a Preview toggle beside File: it renders the version File would show (the old one for a deleted file) with the chat Markdown renderer in a centred, scrollable column, parsed once per file version and theme. Split, Unified and File turn it off.
+
 Split and Unified are compact segmented diff choices, aligned in height with File and the History, Changes and Git controls. File toggles the complete selected file version without change tinting or alignment spacers, retaining syntax highlights and line numbers. It uses the index for staged files, the selected commit for history, and the prior version for deleted files; emptied files remain empty. These controls reuse the prepared diff without additional reads.
 
 Git history column boundaries resize on drag with hover and active feedback. The toolbar column menu toggles Date, Branch, Graph, Message, Author and SHA; widths and visibility persist per repository across launches. Horizontal offsets are clamped during resize so expanding or narrowing the panel does not leave stale blank space. Message fills remaining viewport width, while narrow layouts retain horizontal scrolling.
