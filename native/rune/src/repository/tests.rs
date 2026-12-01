@@ -872,3 +872,74 @@ fn the_graph_starts_on_the_current_row_and_keys_keep_working_after_clicks() {
     arrow(&mut rt, Key::Down);
     assert_eq!(selected(&rt), below);
 }
+
+#[test]
+fn markdown_files_preview_as_rich_text_from_the_diff_toolbar() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    init_repo(&root, "main");
+    std::fs::write(root.join("README.md"), "# Old title\n\nOld body.\n").unwrap();
+    std::fs::write(root.join("NOTES.md"), "# Removed notes\n\nGone soon.\n").unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() {}\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "Initial"]);
+    std::fs::write(
+        root.join("README.md"),
+        "# Project title\n\nSome **bold** words.\n",
+    )
+    .unwrap();
+    std::fs::remove_file(root.join("NOTES.md")).unwrap();
+    std::fs::write(root.join("main.rs"), "fn main() { run(); }\n").unwrap();
+    let path = root.to_string_lossy().into_owned();
+    let mut view_state = with_avatar(idle_view(&root));
+    view_state.status = inferay_native_diff::get_git_status(&path);
+    let mut rt = harness(view_state, (1200., 700.));
+    let open = |rt: &mut rune::Runtime<Workspace>, file: &str| {
+        let file = file.to_owned();
+        update(rt, move |view, tx| view.open_file(file, false, tx));
+        run_until(rt, |s| {
+            s.repository_views.values().next().unwrap().diff.is_some()
+        });
+        frames(rt, 3);
+    };
+    let texts = |rt: &rune::Runtime<Workspace>| -> Vec<String> {
+        rt.elements()
+            .into_iter()
+            .filter(|e| !e.exiting && e.path.contains("markdown-preview"))
+            .filter_map(|e| e.text)
+            .collect()
+    };
+    open(&mut rt, "README.md");
+    assert!(rect(&rt, "markdown-preview").is_none());
+    click(&mut rt, "diff-preview");
+    assert!(rect(&rt, "markdown-preview").is_some());
+    assert!(
+        rect(&rt, "diff-lines").is_none(),
+        "the preview replaces the diff"
+    );
+    let shown = texts(&rt).join(" ");
+    assert!(shown.contains("Project title"), "{shown}");
+    assert!(shown.contains("bold"));
+    assert!(
+        !shown.contains('#') && !shown.contains("**"),
+        "rendered, not raw: {shown}"
+    );
+    assert!(!shown.contains("Old title"), "the current version");
+    click(&mut rt, "diff-unified");
+    assert!(rect(&rt, "markdown-preview").is_none());
+    assert!(rect(&rt, "diff-lines").is_some());
+
+    open(&mut rt, "main.rs");
+    assert!(
+        rect(&rt, "diff-preview").is_none(),
+        "only Markdown files preview"
+    );
+
+    open(&mut rt, "NOTES.md");
+    click(&mut rt, "diff-preview");
+    assert!(
+        texts(&rt).join(" ").contains("Removed notes"),
+        "a deleted file previews what it was"
+    );
+}

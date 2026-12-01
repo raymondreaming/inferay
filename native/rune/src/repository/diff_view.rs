@@ -296,7 +296,13 @@ impl RepositoryView {
             .is_some_and(|data| data.diff.is_image == Some(true));
         let entry = self.selected_entry();
         let file_new = entry.as_ref().is_none_or(|file| file.1 != "D");
-        let file_view = self.file_view;
+        let markdown = self.file.as_deref().is_some_and(|path| {
+            path.rsplit_once('.').is_some_and(|(_, extension)| {
+                ["md", "mdx", "markdown"].contains(&extension.to_ascii_lowercase().as_str())
+            })
+        });
+        let preview = markdown && self.markdown_preview;
+        let file_view = self.file_view && !preview;
         let split = self.split_diff && !entry.as_ref().is_some_and(diff::single_sided);
         let count = diff.as_ref().map_or(0, |d| {
             if file_view {
@@ -355,7 +361,7 @@ impl RepositoryView {
             });
         let mut modes = row().items_center().gap(ui(2.));
         for (mode, text) in [(true, "Split"), (false, "Unified")] {
-            let selected = split == mode && !file_view;
+            let selected = split == mode && !file_view && !preview;
             let mut segment = if selected {
                 crate::ui::swap_fill(
                     crate::ui::plain_button(""),
@@ -386,6 +392,7 @@ impl RepositoryView {
                 .on_press_tx(act(&self.path, move |view, tx| {
                     view.split_diff = mode;
                     view.file_view = false;
+                    view.markdown_preview = false;
                     view.diff_change = None;
                     view.jump_diff_change(0, tx);
                 }));
@@ -407,10 +414,33 @@ impl RepositoryView {
                 )
                 .on_press_tx(act(&self.path, |view, tx| {
                     view.file_view = !view.file_view;
+                    view.markdown_preview = false;
                     view.diff_change = None;
                     tx.scroll_to_y("diff-lines", 0.);
                 })),
         );
+        if markdown {
+            toolbar = toolbar.child(
+                toggle_button("diff-preview", preview)
+                    .label("Preview rendered Markdown")
+                    .h(ui(24.))
+                    .px(ui(8.))
+                    .child(
+                        Ink::new(11.)
+                            .color(if preview {
+                                rgb(0xffffff)
+                            } else {
+                                rgb(colors::TEXT)
+                            })
+                            .line_text("Preview"),
+                    )
+                    .on_press_tx(act(&self.path, |view, _| {
+                        view.markdown_preview = !view.markdown_preview;
+                        view.file_view = false;
+                        view.diff_change = None;
+                    })),
+            );
+        }
         let mut view = col()
             .grow(1.)
             .min_h(0.)
@@ -436,6 +466,9 @@ impl RepositoryView {
         }
         if image_diff {
             return view;
+        }
+        if preview {
+            return view.children(diff.map(|data| self.markdown_preview_view(data, file_new)));
         }
         let rows = Rc::new(DiffRows {
             data: diff,
@@ -488,6 +521,46 @@ impl RepositoryView {
             body = body.child(self.diff_minimap(split));
         }
         view.child(body)
+    }
+}
+
+impl RepositoryView {
+    /// The file version the File view shows, rendered as chat Markdown. The
+    /// prepared text is kept until that version or the theme changes.
+    fn markdown_preview_view(&self, data: Arc<PreparedDiff>, file_new: bool) -> El {
+        let theme = self.syntax_theme.clone();
+        let version = (Arc::as_ptr(&data) as usize, file_new, theme.clone());
+        col()
+            .key("markdown-preview")
+            .grow(1.)
+            .min_h(0.)
+            .min_w(0.)
+            .scroll(ScrollSpec {
+                stick_bottom: false,
+            })
+            .child(rune::memo("markdown-preview-content", version, move || {
+                let lines = if file_new {
+                    &data.diff.new_lines
+                } else {
+                    &data.diff.old_lines
+                };
+                let text = data.file_rows[usize::from(file_new)]
+                    .iter()
+                    .map(|&index| lines[index].content.as_str())
+                    .collect::<Vec<_>>()
+                    .join("\n");
+                row().w_full().justify_center().child(
+                    col()
+                        .w_full()
+                        .max_w(ui(760.))
+                        .px(ui(24.))
+                        .py(ui(16.))
+                        .child(
+                            crate::rich_text::RichText::prepare(&text, &theme)
+                                .render("markdown-preview"),
+                        ),
+                )
+            }))
     }
 }
 
