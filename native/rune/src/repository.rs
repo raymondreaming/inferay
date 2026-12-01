@@ -105,6 +105,8 @@ pub struct RepositoryView {
     changes: bool,
     split_diff: bool,
     file_view: bool,
+    /// Show a Markdown file rendered instead of its diff.
+    markdown_preview: bool,
     limit: usize,
     loading: bool,
     error: Option<String>,
@@ -198,6 +200,7 @@ impl RepositoryView {
             changes: true,
             split_diff: true,
             file_view: false,
+            markdown_preview: false,
             limit: 200,
             loading: false,
             error: None,
