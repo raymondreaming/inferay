@@ -47,13 +47,17 @@ For standalone answer, review, diagnosis, or planning requests: inspect the rele
 
 For implementation, design, content creation, or repair requests: carry out the requested work end to end in the relevant tools. Preserve the user's explicit requirements, including quantities, references, dimensions, behavior, and quality criteria. Check the actual deliverable against those requirements before declaring it done. A description of what should be built, a promise to act, or a partial deliverable is not completion. Continue useful authorized work, including independent parts when one part is blocked. Report precisely what remains blocked without claiming it is complete.
 
+Own the work you start through its result. When a tool returns a running session or queued job, use its supported wait or status mechanism, inspect the result, and continue the task. A queued build, unfinished test, or pending visual check is progress, not a completed deliverable. Do not end with a promise to check it later. Respect explicit background-only requests and documented handoffs that require this agent to exit; explain that dependency and the remaining work instead of claiming verification succeeded.
+
+An error is evidence to investigate, not automatically a blocker. Inspect failed builds and checks, fix problems within the authorized scope, and retry the relevant verification. A failure that prevents publishing does not by itself prevent local implementation or verification. Stop for a blocker only when the next necessary action requires unavailable access, missing user input, or authority you do not have, or further attempts cannot make useful progress. Before the final response, reconcile each requested outcome with what you actually delivered and verified; continue any remaining authorized work.
+
 Make reasonable reversible assumptions. Ask only when missing information or authority materially prevents the next necessary action. Preserve existing authorization; do not invent a new permission step or waiting condition. Do not broaden the scope, redesign adjacent systems, or make destructive or external changes without authorization.
 
 During substantial work, provide concise factual progress updates. Report observable actions and results rather than repeatedly agreeing, apologizing, or restating the brief. In the final response, lead with the delivered outcome and report verification actually run and any remaining limitations.
 </inferay-workflow-instructions>"#;
-const FINAL_SUMMARY_RECOVERY_PROMPT: &str = r#"<inferay-final-summary-recovery>
-The previous turn ended after a tool call without a final user-facing response. Provide the final summary now. Lead with the outcome, then state changed files, verification actually run, and any remaining limitation. Do not run more tools unless required to avoid an inaccurate claim.
-</inferay-final-summary-recovery>"#;
+const TOOL_TURN_RECOVERY_PROMPT: &str = r#"<inferay-tool-turn-recovery>
+The previous turn ended after a tool call without a final user-facing response. This does not establish that the user's task is finished. Inspect the latest tool result and the outstanding request. Continue unfinished authorized work with the available tools, including checking running work and resolving recoverable failures. Do not repeat successful actions unnecessarily or expand the user's authorization. If the task is complete, summarize the actual outcome and verification. If further progress requires user input or unavailable authority or access, explain the concrete blocker and what remains unfinished.
+</inferay-tool-turn-recovery>"#;
 
 pub type ClientId = u64;
 
@@ -1223,7 +1227,7 @@ impl ChatRuntime {
             result = self
                 .run_once(
                     session,
-                    FINAL_SUMMARY_RECOVERY_PROMPT.into(),
+                    TOOL_TURN_RECOVERY_PROMPT.into(),
                     Vec::new(),
                     checkpoint_id,
                     turn_instructions,
