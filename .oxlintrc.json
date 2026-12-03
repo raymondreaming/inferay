@@ -47,7 +47,8 @@
 		"target/**",
 		"coverage/**",
 		"public/file-icons/**",
-		"docs/**"
+		"docs/**",
+		"site/**"
 	],
 	"settings": {
 		"jsx-a11y": {
