@@ -188,10 +188,13 @@ fn table(rows: &[Vec<Prepared>], id: &str, ink: Ink) -> El {
         .map(|column| longest(column, |text| text.split_whitespace().collect()).clamp(56., 160.))
         .collect();
     let cell_ink = ink.size(CHAT_SMALL).line(18.);
+    // The body takes the table's visible width (inside its 1 pt border), or the
+    // columns' minimums when those are wider and the table scrolls.
+    let key = format!("chat-table-{}", id.replace('/', "_"));
+    let visible = rune::memo::layout_size(&key).map_or(0., |[width, _]| width - 2.);
     let body =
         col()
-            .grow(1.)
-            .min_w(ui(minimums.iter().sum()))
+            .w(visible.max(ui(minimums.iter().sum())))
             .children(rows.iter().enumerate().map(|(r, cells)| {
                 row().w_full().children((0..columns).map(|c| {
                     let mut cell = col()
@@ -217,7 +220,7 @@ fn table(rows: &[Vec<Prepared>], id: &str, ink: Ink) -> El {
             }));
     border(
         row()
-            .key("chat-table")
+            .key(key)
             .w_full()
             .min_w(0.)
             .scroll_x()

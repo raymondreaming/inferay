@@ -368,7 +368,7 @@ impl RepositoryView {
                             .child(Ink::new(11.).weight(MEDIUM).line_text("WIP"))
                             .child(
                                 super::changes::change_counts(self.worktree_changes(worktree))
-                                    .key(format!("wip-changes-{worktree}")),
+                                    .key(format!("wip-changes-{index}")),
                             )
                             .child(
                                 Ink::small()
@@ -514,6 +514,7 @@ impl RepositoryView {
             let mut element = badge
                 .element(highlight)
                 .key(format!("branch-label-{}", primary.full_name))
+                .data(super::branches::BranchTarget(primary.full_name.clone()))
                 .role("button")
                 .label(format!("Reference {}", primary.display_name))
                 .on_secondary_press(move |s: &mut Workspace, press, _| {
