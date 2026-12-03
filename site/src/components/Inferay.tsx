@@ -606,8 +606,8 @@ const quickPicks = [
 		active: true,
 	},
 	{
-		name: "atlas-v1",
-		path: "~/Developer/atlas-v1",
+		name: "atlas-api",
+		path: "~/Developer/atlas-api",
 		isGitRepo: true,
 	},
 	{
@@ -616,8 +616,8 @@ const quickPicks = [
 		isGitRepo: true,
 	},
 	{
-		name: "studio-mobile-v2",
-		path: "~/Developer/studio-mobile-v2",
+		name: "studio-mobile",
+		path: "~/Developer/studio-mobile",
 		isGitRepo: true,
 	},
 ];
