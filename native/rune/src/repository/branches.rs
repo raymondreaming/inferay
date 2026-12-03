@@ -54,22 +54,21 @@ pub(super) struct BranchDrag {
     pub(super) target: Option<String>,
 }
 
-fn drop_target(view: &RepositoryView, path: &str) -> Option<String> {
+/// The reference a graph branch label stands for, attached to the label so a
+/// drop can identify it from whatever part of the label the pointer is over.
+pub(super) struct BranchTarget(pub(super) String);
+
+fn drop_target(view: &RepositoryView, picked: &rune::Picked) -> Option<String> {
+    let BranchTarget(full_name) = picked.data::<BranchTarget>()?;
     view.graph
         .commits
         .iter()
         .flat_map(|commit| commit.refs.iter())
-        .filter(|r| {
-            r.full_name.starts_with("refs/heads/") || r.kind == GitGraphRefKind::RemoteBranch
+        .find(|r| {
+            &r.full_name == full_name
+                && (r.full_name.starts_with("refs/heads/")
+                    || r.kind == GitGraphRefKind::RemoteBranch)
         })
-        .filter(|r| {
-            let key = format!("branch-label-{}", r.full_name);
-            path.match_indices(&key).any(|(at, _)| {
-                let rest = &path[at + key.len()..];
-                rest.is_empty() || rest.starts_with('/')
-            })
-        })
-        .max_by_key(|r| r.full_name.len())
         .map(|r| {
             r.full_name
                 .strip_prefix("refs/heads/")
@@ -130,7 +129,7 @@ pub(super) fn branch_drag(
                     move |s: &mut Workspace, picked, _| {
                         if let Some(view) = s.repository_views.get_mut(&path)
                             && let Some(picked) = picked
-                            && let Some(target) = drop_target(view, picked.path())
+                            && let Some(target) = drop_target(view, &picked)
                             && state.cwd == view.path
                         {
                             view.open_branch_menu(state.name.clone(), target);
@@ -155,7 +154,7 @@ pub(super) fn branch_drag(
                     y,
                     move |s: &mut Workspace, picked, _| {
                         if let Some(view) = s.repository_views.get_mut(&path) {
-                            let target = picked.and_then(|picked| drop_target(view, picked.path()));
+                            let target = picked.and_then(|picked| drop_target(view, &picked));
                             if let Some(state) = view.branch_drag.as_mut() {
                                 state.target = target;
                             }
