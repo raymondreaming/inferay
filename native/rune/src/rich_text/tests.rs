@@ -72,7 +72,7 @@ fn wide_tables_scroll_inside_the_message() {
         "table",
         (320., 240.),
     );
-    let viewport = rect(&rt, "chat-table").unwrap();
+    let viewport = rect(&rt, "chat-table-table-0").unwrap();
     assert!(viewport[2] <= 320.);
     let before = rect(&rt, "chat-table-cell-0-0").unwrap();
     assert!(before[2] < 180.);
@@ -86,7 +86,7 @@ fn wide_tables_scroll_inside_the_message() {
         rt.frame(1. / 60.);
     }
     assert!(rect(&rt, "chat-table-cell-0-0").unwrap()[0] < before[0]);
-    assert_eq!(rect(&rt, "chat-table").unwrap(), viewport);
+    assert_eq!(rect(&rt, "chat-table-table-0").unwrap(), viewport);
 }
 
 #[test]
@@ -322,7 +322,7 @@ fn narrow_tables_fill_the_message_width() {
         "table",
         (600., 300.),
     );
-    let table = rect(&rt, "chat-table").unwrap();
+    let table = rect(&rt, "chat-table-table-0").unwrap();
     for row in 0..3 {
         let cells = table_cells(&rt, row, 2);
         let right = cells[1][0] + cells[1][2];
@@ -345,7 +345,7 @@ fn wide_tables_wrap_every_column_inside_the_message() {
         "table",
         (560., 400.),
     );
-    let table = rect(&rt, "chat-table").unwrap();
+    let table = rect(&rt, "chat-table-table-0").unwrap();
     let line = rect(&rt, "chat-table-cell-0-2").unwrap()[3];
     for row in 0..3 {
         let cells = table_cells(&rt, row, 3);

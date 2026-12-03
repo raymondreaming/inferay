@@ -1,6 +1,6 @@
 # Inferay desktop app
 
-The native desktop UI, built on [Rune](https://github.com/anomalyco/rune) (pinned by rev in `Cargo.toml`, with Rune's four `[patch.crates-io]` entries from the same rev). Shared Rust application behavior stays in `native/core`, `native/presentation`, `native/diff-engine`, and `native/server`.
+The native desktop UI, built on [Rune](https://github.com/anomalyco/rune) (pinned by rev in `Cargo.toml`, with Rune's nine `[patch.crates-io]` entries from the same rev (copy the current list from Rune's `Cargo.toml` when bumping)). Shared Rust application behavior stays in `native/core`, `native/presentation`, `native/diff-engine`, and `native/server`.
 
 ## Build and run
 

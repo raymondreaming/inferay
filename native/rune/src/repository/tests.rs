@@ -901,7 +901,13 @@ fn work_in_progress_row_counts_each_kind_of_change_with_its_icon() {
         "",
     );
     let rt = harness(view_state, (1200., 600.));
-    let key = format!("wip-changes-{path}");
+    let wip = repo(&rt)
+        .graph
+        .commits
+        .iter()
+        .position(|commit| commit.item_kind == GitGraphItemKind::WorktreeWip)
+        .unwrap();
+    let key = format!("wip-changes-{wip}");
     let counts: Vec<String> = rt
         .elements()
         .into_iter()
