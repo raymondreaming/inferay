@@ -989,3 +989,46 @@ fn markdown_files_preview_as_rich_text_from_the_diff_toolbar() {
         "a deleted file previews what it was"
     );
 }
+
+#[test]
+fn arrow_keys_reach_the_graph_after_switching_from_a_tab_whose_chat_was_focused() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut rt, _, _) = repository_workspace(directory.path());
+    rt.update(|s, tx| {
+        // A second tab with a single chat; the first tab's message box had the cursor.
+        s.projects[0].id = Some("first".into());
+        s.projects.push(crate::workspace::Project {
+            id: Some("second".into()),
+            name: "Second".into(),
+            repositories: s.projects[0].repositories.clone(),
+            selected_repository: None,
+            selected: 1,
+            dock: serde_json::Value::Null,
+            dock_workspace: None,
+        });
+        let config = s.default_config.clone();
+        s.conversations.push(crate::workspace::Conversation::new(
+            1,
+            crate::input::TextInput::new(),
+            config,
+        ));
+        s.conversations[0].input.focus();
+        s.select_project(1, tx);
+    });
+    frames(&mut rt, 4);
+    assert!(
+        rt.state
+            .conversations
+            .iter()
+            .all(|chat| !chat.input.is_focused()),
+        "no hidden chat keeps the keyboard"
+    );
+    press(&mut rt, Key::Right, Mods::default());
+    assert!(
+        rt.state.repository,
+        "→ opens the graph from the single-chat tab"
+    );
+    press(&mut rt, Key::Left, Mods::default());
+    assert!(!rt.state.repository, "← closes it again");
+}

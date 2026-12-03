@@ -430,6 +430,13 @@ impl Workspace {
             .remove(self.projects[index].id.as_deref().unwrap_or(""));
         self.project_picker = false;
         self.project = index;
+        // Chats in other tabs are no longer on screen, so none of their message
+        // boxes can still hold the keyboard; a leftover flag blocked → and ←.
+        for chat in &mut self.conversations {
+            if chat.project != index {
+                chat.input.edit.focused = false;
+            }
+        }
         self.project_pages.page = None;
         self.project_pages.poll = None;
         self.selected = self.projects[index].selected;
