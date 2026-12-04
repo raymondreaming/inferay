@@ -3418,3 +3418,93 @@ async fn chats_the_user_starts_never_wait_for_automation_capacity() {
             .unwrap();
     }
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn claude_runs_end_when_it_reads_several_steers_as_one_message() {
+    let profile = tempfile::tempdir().unwrap();
+    let (project, _) = chat_fixture(profile.path());
+    // Like Claude Code: messages queued during a turn are joined into one
+    // prompt, one per line, and replayed once.
+    std::fs::write(
+        profile.path().join(".local/bin/claude"),
+        r#"#!/usr/bin/python3
+import json, os, select, sys, time
+from pathlib import Path
+args = sys.argv[1:]
+first = b''
+while not first.endswith(b'\n'):
+    first += os.read(0, 1)
+prompt = json.loads(first)['message']['content']
+with Path('invocations.jsonl').open('a') as f:
+    f.write(json.dumps(args + [prompt]) + '\n')
+print(json.dumps({'type':'system','subtype':'init','session_id':'merged-session'}), flush=True)
+Path('started').write_text('yes')
+while Path('block').exists():
+    time.sleep(.02)
+pending = b''
+while select.select([0], [], [], 1)[0]:
+    chunk = os.read(0, 65536)
+    if not chunk:
+        break
+    pending += chunk
+queued = [json.loads(line)['message']['content'] for line in pending.decode().splitlines() if line.strip()]
+if queued:
+    joined = '\n'.join(queued)
+    print(json.dumps({'type':'user','isReplay':True,'message':{'role':'user','content':joined}}), flush=True)
+print(json.dumps({'type':'result','result':f'answered {len(queued)} at once','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
+while os.read(0, 65536):
+    pass
+"#,
+    )
+    .unwrap();
+    let runtime = runtime(profile.path());
+    let chat = chats(&runtime, profile.path());
+    let cwd = profile.path().join("projects").join(project);
+    std::fs::write(cwd.join("block"), "").unwrap();
+    let message = |text: &str| crate::chat_runtime::SendMessageInput {
+        pane_id: "merged-steers".into(),
+        agent_kind: "claude".into(),
+        text: text.into(),
+        client_message_id: Some(text.into()),
+        cwd: cwd.clone(),
+        cwd_provided: true,
+        ..Default::default()
+    };
+    let owner = chat.clone();
+    let first = message("Look into the failures");
+    let running = tokio::spawn(async move { owner.send_message(first).await });
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !cwd.join("started").exists() {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .unwrap();
+    chat.send_message(message("No, I mean our own posting failures"))
+        .await;
+    chat.send_message(message("hmmm")).await;
+    std::fs::remove_file(cwd.join("block")).unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(20), running)
+        .await
+        .expect("the run ends once Claude has read both steers in one message")
+        .unwrap();
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    let transcript = persistence.read_transcript("merged-steers").await.unwrap();
+    for steer in ["No, I mean our own posting failures", "hmmm"] {
+        assert!(
+            transcript
+                .iter()
+                .any(|m| m.role == "user" && m.content == steer),
+            "{steer} was acknowledged"
+        );
+    }
+    assert!(transcript.iter().any(|m| m.content == "answered 2 at once"));
+    assert!(
+        persistence
+            .read_queue("merged-steers")
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
