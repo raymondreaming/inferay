@@ -84,6 +84,22 @@ Worst cases (8–11 ms) remain checkpoints, which still flush fully. A copy of a
 cargo test -p inferay-server --release --lib benchmark_streaming_persist_update -- --ignored --nocapture
 ```
 
+## Streaming code highlighting
+
+The same profile ranked `RichText::message` → `syntax::highlights` → `classify_line` second. Each streamed update re-prepares the whole message, so every finished code block was re-highlighted on every token. `syntax::highlights` now keeps results for exact code, language and theme in a cache bounded to 8 MiB of code (oldest evicted first; blocks above 2 MiB are not kept). Only the block still growing is classified again.
+
+The release benchmark prepares an assistant reply with six finished 60-line Rust blocks while a seventh grows by a token on every update (200 updates, 20 excluded warmups, 180 samples, two alternating rounds):
+
+| Workload | Before p50 / p95 | After p50 / p95 |
+|---|---|---|
+| Streamed message preparation | 7.206–10.072 / 7.466–13.806 ms | 0.464–0.552 / 0.778–0.790 ms |
+
+These figures are preparation on transcript workers, not frame or input-to-paint latency. Cached results are checked against fresh classification for the same and different languages and themes, and the byte budget is checked after eviction.
+
+```sh
+cargo test --locked --release --manifest-path native/rune/Cargo.toml benchmark_streaming_message_preparation -- --ignored --nocapture
+```
+
 ## Measurement rules
 
 Use equivalent release builds/workloads, alternate baseline and candidate runs, exclude warmups, and report p50/p95 plus sample counts. Do not benchmark alongside compilation. Use disposable profiles and repositories, disable real providers and remote access, and verify output equivalence and failure behavior.

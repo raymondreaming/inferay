@@ -2,7 +2,11 @@
 use crate::colors::{rgb, rgba};
 use inferay_core::syntax::SyntaxKind;
 use rune::{Color, Span};
-use std::{collections::HashMap, ops::Range, sync::LazyLock};
+use std::{
+    collections::{HashMap, VecDeque},
+    ops::Range,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Paint {
@@ -153,7 +157,73 @@ static PALETTES: LazyLock<HashMap<&'static str, HashMap<&'static str, Color>>> =
         palettes
     });
 
+/// Highlighting is a pure function of the code, language and theme. Streaming
+/// re-prepares whole messages, so finished code blocks repeat on every token;
+/// they are kept here, compared exactly, within a byte budget, oldest first out.
+/// Language and theme; entries under it are told apart by their exact code.
+type HighlightKey = (String, String);
+/// A cached block: its exact code and the styles prepared for it.
+type Highlighted = (Arc<str>, Arc<LineStyles>);
+
+struct HighlightCache {
+    entries: HashMap<HighlightKey, Vec<Highlighted>>,
+    order: VecDeque<(HighlightKey, Arc<str>)>,
+    bytes: usize,
+}
+
+const HIGHLIGHT_CACHE_BYTES: usize = 8 << 20;
+
+static HIGHLIGHTS: LazyLock<Mutex<HighlightCache>> = LazyLock::new(|| {
+    Mutex::new(HighlightCache {
+        entries: HashMap::new(),
+        order: VecDeque::new(),
+        bytes: 0,
+    })
+});
+
 pub(crate) fn highlights(text: &str, language: &str, theme: &str) -> Vec<(Range<usize>, Paint)> {
+    let key = (language.to_owned(), theme.to_owned());
+    let lookup = |cache: &HighlightCache| {
+        cache.entries.get(&key).and_then(|entries| {
+            entries
+                .iter()
+                .find(|(code, _)| &**code == text)
+                .map(|(_, styles)| styles.clone())
+        })
+    };
+    if let Some(styles) = lookup(&HIGHLIGHTS.lock().unwrap_or_else(|e| e.into_inner())) {
+        return styles.to_vec();
+    }
+    let styles = classify_highlights(text, language, theme);
+    // A block larger than a quarter of the budget would evict everything else.
+    if text.len() <= HIGHLIGHT_CACHE_BYTES / 4 {
+        let mut cache = HIGHLIGHTS.lock().unwrap_or_else(|e| e.into_inner());
+        if lookup(&cache).is_none() {
+            let code: Arc<str> = text.into();
+            cache.bytes += code.len();
+            cache
+                .entries
+                .entry(key.clone())
+                .or_default()
+                .push((code.clone(), Arc::new(styles.clone())));
+            cache.order.push_back((key, code));
+            while cache.bytes > HIGHLIGHT_CACHE_BYTES
+                && let Some((key, code)) = cache.order.pop_front()
+            {
+                cache.bytes -= code.len();
+                if let Some(entries) = cache.entries.get_mut(&key) {
+                    entries.retain(|(cached, _)| !Arc::ptr_eq(cached, &code));
+                    if entries.is_empty() {
+                        cache.entries.remove(&key);
+                    }
+                }
+            }
+        }
+    }
+    styles
+}
+
+fn classify_highlights(text: &str, language: &str, theme: &str) -> Vec<(Range<usize>, Paint)> {
     let extension = match language.to_ascii_lowercase().as_str() {
         "rust" => "rs",
         "javascript" => "js",
@@ -226,6 +296,43 @@ fn style_runs(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn cached_highlights_match_fresh_ones_and_stay_within_budget() {
+        let code = "fn main() {\n    let answer = 42;\n}\n";
+        let fresh = super::classify_highlights(code, "rust", "vscode-black");
+        assert!(!fresh.is_empty());
+        assert_eq!(super::highlights(code, "rust", "vscode-black"), fresh);
+        assert_eq!(
+            super::highlights(code, "rust", "vscode-black"),
+            fresh,
+            "cached"
+        );
+        // Language and theme are part of the key.
+        assert_eq!(
+            super::highlights(code, "python", "vscode-black"),
+            super::classify_highlights(code, "python", "vscode-black")
+        );
+        assert_eq!(
+            super::highlights(code, "rust", "slack"),
+            super::classify_highlights(code, "rust", "slack")
+        );
+        let block = "let x = 1;\n".repeat(20_000);
+        // A language without a grammar still goes through the cache, cheaply.
+        for i in 0..80 {
+            super::highlights(&format!("{block}// {i}\n"), "no-grammar", "vscode-black");
+        }
+        let cache = super::HIGHLIGHTS.lock().unwrap();
+        assert!(cache.bytes <= super::HIGHLIGHT_CACHE_BYTES);
+        assert_eq!(
+            cache.bytes,
+            cache
+                .order
+                .iter()
+                .map(|(_, code)| code.len())
+                .sum::<usize>()
+        );
+    }
+
     use super::*;
     use core::prelude::v1::test;
     #[test]

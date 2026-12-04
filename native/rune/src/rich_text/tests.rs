@@ -365,3 +365,48 @@ fn wide_tables_wrap_every_column_inside_the_message() {
     // The long verdicts wrap within their column instead of running off the edge.
     assert!(rect(&rt, "chat-table-cell-1-2").unwrap()[3] > line);
 }
+
+#[test]
+#[ignore = "benchmark"]
+fn benchmark_streaming_message_preparation() {
+    // An assistant reply with six finished code blocks while a seventh streams in.
+    let block = |n: usize| {
+        let body: String = (0..60)
+            .map(|i| format!("    let value_{n}_{i} = compute(\"item {i}\", {i}) + offset;\n"))
+            .collect();
+        format!("Step {n} explains the change.\n\n```rust\nfn step_{n}() {{\n{body}}}\n```\n\n")
+    };
+    let finished: String = (0..6).map(block).collect();
+    let streaming: Vec<String> = (0..200)
+        .map(|i| {
+            // Every update appends a token, as a live stream does.
+            let lines: String = (0..i / 3)
+                .map(|j| format!("    let streamed_{j} = next({j});\n"))
+                .collect();
+            let partial = &"    let partial = next_token();"[..i % 3 * 10];
+            format!("{finished}Now the last part:\n\n```rust\nfn last() {{\n{lines}{partial}")
+        })
+        .collect();
+    let message = |content: &str| -> ChatTranscriptMessage {
+        serde_json::from_value(serde_json::json!({"id":"m","role":"assistant","content":content}))
+            .unwrap()
+    };
+    let mut samples = Vec::new();
+    for (i, content) in streaming.iter().enumerate() {
+        let message = message(content);
+        let started = std::time::Instant::now();
+        std::hint::black_box(RichText::message(&message, "vscode-black"));
+        if i >= 20 {
+            samples.push(started.elapsed().as_secs_f64() * 1000.);
+        }
+    }
+    samples.sort_by(|a, b| a.partial_cmp(b).unwrap());
+    let at = |q: f64| samples[((samples.len() - 1) as f64 * q) as usize];
+    eprintln!(
+        "streaming message preparation: p50 {:.3} ms  p95 {:.3} ms  total {:.1} ms  (n={}, 20 warmup excluded)",
+        at(0.5),
+        at(0.95),
+        samples.iter().sum::<f64>(),
+        samples.len()
+    );
+}
