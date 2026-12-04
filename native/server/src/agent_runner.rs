@@ -618,15 +618,27 @@ async fn run_claude(
                     if event["type"] == "stream_event" || event["type"] == "assistant" {
                         handle.mark("firstOutput");
                     }
+                    // Claude joins messages queued during a turn into one prompt, one
+                    // per line, and replays that once; each steer it carries was read.
                     if event["type"] == "user"
                         && event["isReplay"] == true
                         && let Some(text) = event.pointer("/message/content").and_then(Value::as_str)
-                        && let Some(index) = steering.iter().position(|(written, _)| written == text)
                     {
-                        let (_, original) = steering.remove(index);
-                        context
-                            .emissions
-                            .push(ProtocolEmission::UserInputAcknowledged { text: original });
+                        let carries = |written: &str| {
+                            text == written
+                                || text.starts_with(&format!("{written}\n"))
+                                || text.ends_with(&format!("\n{written}"))
+                                || text.contains(&format!("\n{written}\n"))
+                        };
+                        let (read, unread): (Vec<_>, Vec<_>) = std::mem::take(&mut steering)
+                            .into_iter()
+                            .partition(|(written, _)| carries(written));
+                        steering = unread;
+                        for (_, original) in read {
+                            context
+                                .emissions
+                                .push(ProtocolEmission::UserInputAcknowledged { text: original });
+                        }
                     }
                     // Closing stdin ends Claude once its reply is done. A steer it
                     // has not read yet keeps it open for one more turn.
