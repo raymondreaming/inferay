@@ -66,6 +66,24 @@ These measurements cover syntax preparation, not Git reads, event delivery, layo
 cargo test --release --manifest-path native/rune/Cargo.toml benchmark_paired_diff_coloring -- --ignored --nocapture --test-threads=1
 ```
 
+## Streaming persistence
+
+A 10-second `sample` of the running release app during two active chats ranked `chat_persistence::commit_jobs` first among Inferay's own work (703 samples, 399 of them in SQLite WAL checkpoints) and `__fcntl` (`F_FULLFSYNC`) high among leaf frames. Every streamed event waits for `persist_update` before publication, so each commit's device flush delayed visible text.
+
+Streaming transcript updates now commit with `synchronous=NORMAL`; claims, queues, references and every other operation keep `FULL`, and a batch containing any of them commits with `FULL`, which also makes earlier transcript updates durable. WAL with `NORMAL` survives application crashes without corruption; a power loss can lose the most recent transcript updates. `fullfsync` stays on for full commits and checkpoints, and the autocheckpoint returns to SQLite's 1,000-page default. `persist_update` also measures the encoded size without serializing and re-parsing the update.
+
+The release benchmark seeds 400 messages, then awaits 400 single-token appends through `ChatPersistence::persist_update` (20 excluded warmups, 380 samples, two alternating rounds on Apple M5 Pro):
+
+| Workload | Before p50 / p95 | After p50 / p95 |
+|---|---|---|
+| Streamed transcript update, including commit | 3.018–3.044 / 4.274–6.013 ms | 0.051–0.067 / 0.100–0.116 ms |
+
+Worst cases (8–11 ms) remain checkpoints, which still flush fully. A copy of a real 208 MB `chat.sqlite3` showed the same pattern for raw commits (p50 0.43–0.57 → 0.02 ms).
+
+```sh
+cargo test -p inferay-server --release --lib benchmark_streaming_persist_update -- --ignored --nocapture
+```
+
 ## Measurement rules
 
 Use equivalent release builds/workloads, alternate baseline and candidate runs, exclude warmups, and report p50/p95 plus sample counts. Do not benchmark alongside compilation. Use disposable profiles and repositories, disable real providers and remote access, and verify output equivalence and failure behavior.
