@@ -62,6 +62,10 @@ type StoredValue = Box<dyn Any + Send>;
 type StoreOperation = Box<dyn FnOnce(&Connection) -> StoreResult<StoredValue> + Send>;
 struct StoreJob {
     operation: Option<StoreOperation>,
+    /// Must survive power loss once acknowledged (claims, queues, references).
+    /// Streaming transcript updates are crash-safe without it and are made
+    /// durable by the next durable commit.
+    durable: bool,
     reply: tokio::sync::oneshot::Sender<Result<StoredValue, String>>,
 }
 struct StoreWriter {
@@ -124,6 +128,10 @@ fn commit_jobs(
     connection: &mut Connection,
     jobs: &mut [StoreJob],
 ) -> StoreResult<Vec<StoreResult<StoredValue>>> {
+    // WAL with NORMAL never corrupts the database and survives an app crash;
+    // FULL also syncs the log on commit, which costs a device flush each time.
+    let durable = jobs.iter().any(|job| job.durable);
+    connection.pragma_update(None, "synchronous", if durable { "FULL" } else { "NORMAL" })?;
     let mut transaction = connection.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let mut results = Vec::with_capacity(jobs.len());
     for job in jobs {
@@ -154,7 +162,6 @@ fn open_connection(path: &Path) -> StoreResult<Connection> {
                      PRAGMA synchronous=FULL;
                      PRAGMA fullfsync=ON;
                      PRAGMA cache_size=-2048;
-                     PRAGMA wal_autocheckpoint=256;
                      CREATE TABLE IF NOT EXISTS documents (
                          pane TEXT NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL CHECK(json_valid(body)),
                          PRIMARY KEY(pane, kind));
@@ -200,6 +207,15 @@ impl ChatPersistence {
         pane_id: &str,
         operation: impl FnOnce(&Connection, &str) -> StoreResult<T> + Send + 'static,
     ) -> Result<T, String> {
+        self.submit(pane_id, true, operation).await
+    }
+
+    async fn submit<T: Send + 'static>(
+        &self,
+        pane_id: &str,
+        durable: bool,
+        operation: impl FnOnce(&Connection, &str) -> StoreResult<T> + Send + 'static,
+    ) -> Result<T, String> {
         if pane_id.is_empty()
             || !pane_id
                 .chars()
@@ -220,6 +236,7 @@ impl ChatPersistence {
                 operation: Some(Box::new(move |connection| {
                     operation(connection, &pane_id).map(|value| Box::new(value) as StoredValue)
                 })),
+                durable,
                 reply,
             })
             .await
@@ -285,12 +302,25 @@ impl ChatPersistence {
 
     /// Persist only changed message rows, atomically with their epoch and revision.
     pub async fn persist_update(&self, pane_id: &str, update: &Value) -> Result<(), String> {
-        let encoded = serde_json::to_vec(update).map_err(|error| error.to_string())?;
-        if encoded.len() > MAX_UPDATE_BYTES {
+        // Measure the encoded size without building the encoding.
+        struct Counted(usize);
+        impl std::io::Write for Counted {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0 += bytes.len();
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut size = Counted(0);
+        serde_json::to_writer(&mut size, update).map_err(|error| error.to_string())?;
+        if size.0 > MAX_UPDATE_BYTES {
             return Err("Chat update exceeds safety limit".into());
         }
-        self.transaction(pane_id, move |connection, pane| {
-            apply_update(connection, pane, serde_json::from_slice(&encoded)?)
+        let update = update.clone();
+        self.submit(pane_id, false, move |connection, pane| {
+            apply_update(connection, pane, update)
         })
         .await
     }
@@ -763,6 +793,37 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn only_durable_work_waits_for_a_full_sync() {
+        let root = tempfile::tempdir().unwrap();
+        let store = ChatPersistence::new(root.path().to_owned());
+        let mode = |connection: &Connection| -> StoreResult<i64> {
+            Ok(connection.query_row("PRAGMA synchronous", [], |row| row.get(0))?)
+        };
+        // 2 is FULL, 1 is NORMAL.
+        assert_eq!(
+            store
+                .transaction("pane", move |c, _| mode(c))
+                .await
+                .unwrap(),
+            2
+        );
+        assert_eq!(
+            store
+                .submit("pane", false, move |c, _| mode(c))
+                .await
+                .unwrap(),
+            1
+        );
+        assert_eq!(
+            store
+                .transaction("pane", move |c, _| mode(c))
+                .await
+                .unwrap(),
+            2
+        );
+    }
+
+    #[tokio::test]
     async fn submission_receipts_survive_restart_and_reject_conflicting_retries() {
         let root = tempfile::tempdir().unwrap();
         let store = ChatPersistence::new(root.path().to_owned());
@@ -916,6 +977,7 @@ mod tests {
     fn job(operation: impl FnOnce(&Connection) -> StoreResult<()> + Send + 'static) -> StoreJob {
         let (reply, _) = tokio::sync::oneshot::channel();
         StoreJob {
+            durable: true,
             operation: Some(Box::new(move |connection| {
                 operation(connection).map(|()| Box::new(()) as StoredValue)
             })),
@@ -1042,5 +1104,44 @@ mod tests {
             .query_row("SELECT count(*) FROM items", [], |r| r.get(0))
             .unwrap();
         assert_eq!(count, 0);
+    }
+
+    #[tokio::test]
+    #[ignore = "benchmark"]
+    async fn benchmark_streaming_persist_update() {
+        use serde_json::json;
+        let directory = tempfile::tempdir().unwrap();
+        let store = ChatPersistence::new(directory.path().into());
+        let filler = "streamed words and code ".repeat(80);
+        let seed: Vec<Value> = (0..400)
+            .map(|i| json!({"message":{"id":format!("m{i}"),"role":"assistant","content":filler}}))
+            .collect();
+        store
+            .persist_update(
+                "pane",
+                &json!({"version":1,"epoch":"e","baseRevision":0,"revision":1,
+            "reset":true,"start":0,"deleteCount":0,"messages":seed}),
+            )
+            .await
+            .unwrap();
+        let mut samples = Vec::new();
+        for i in 0..400u64 {
+            let update = json!({"version":1,"epoch":"e","baseRevision":i+1,"revision":i+2,
+                "reset":false,"start":399,"deleteCount":1,
+                "messages":[{"message":{"id":"m399","role":"assistant"},"appendContent":" next token"}]});
+            let started = std::time::Instant::now();
+            store.persist_update("pane", &update).await.unwrap();
+            samples.push(started.elapsed().as_secs_f64() * 1000.);
+        }
+        let measured = &mut samples[20..];
+        measured.sort_by(|a, b| a.partial_cmp(b).unwrap());
+        let at = |q: f64| measured[((measured.len() - 1) as f64 * q) as usize];
+        eprintln!(
+            "persist_update: p50 {:.3} ms  p95 {:.3} ms  max {:.3} ms  (n={}, 20 warmup excluded)",
+            at(0.5),
+            at(0.95),
+            measured[measured.len() - 1],
+            measured.len()
+        );
     }
 }
