@@ -647,10 +647,6 @@ impl RepositoryView {
                 body = body.child(group.child(title).child(self.files(Some(staged))));
             }
         }
-        let mut panel = col().w_full().h_full().min_h(0.).child(header).child(body);
-        if !historical {
-            panel = panel.child(self.commit_panel());
-        }
-        panel
+        col().w_full().h_full().min_h(0.).child(header).child(body)
     }
 }

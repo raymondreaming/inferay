@@ -1,7 +1,6 @@
 mod actions;
 mod branches;
 mod changes;
-mod commit;
 mod diff;
 mod diff_cache;
 mod diff_view;
@@ -20,7 +19,6 @@ use diff_cache::{DiffCache, Key as DiffKey};
 use inferay_core::{path_security::AllowedPaths, repository::*};
 use rune::{Live, Pixels, Tx};
 use serde_json::{Value, json};
-use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -50,9 +48,6 @@ pub struct RepositoryView {
     pub expanded: bool,
     pub single_chat_column: bool,
     pub membership_error: Option<String>,
-    commit_drafts: RefCell<HashMap<String, commit::Draft>>,
-    commit_prepare_task: Option<Task>,
-    commit_generating: bool,
     diff_images: [Option<Result<Pixels, String>>; 2],
     image_task: Option<Task>,
     keyboard_scope: &'static str,
@@ -145,9 +140,6 @@ impl RepositoryView {
             expanded: false,
             single_chat_column: false,
             membership_error: None,
-            commit_drafts: Default::default(),
-            commit_prepare_task: None,
-            commit_generating: false,
             diff_images: Default::default(),
             image_task: None,
             keyboard_scope: "graph",

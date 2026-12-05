@@ -41,7 +41,7 @@ use futures_util::{SinkExt, StreamExt, future::join_all};
 use inferay_core::path_security::{AllowedPaths, is_safe_relative_path};
 use inferay_core::prompts::PromptError;
 use inferay_native_diff::{
-    checkout_git_branch, commit_git, discard_git, finish_git_ref_operation, get_git_branches,
+    checkout_git_branch, discard_git, finish_git_ref_operation, get_git_branches,
     get_git_commit_details_for_parent, get_git_commit_hunk_diff_for_parent,
     get_git_comparison_details, get_git_comparison_hunk_diff, get_git_status,
     get_git_worktree_comparison_details, get_git_worktree_comparison_hunk_diff,
@@ -235,12 +235,6 @@ struct GitFileBody {
     file: Option<String>,
     #[serde(default)]
     staged: bool,
-}
-
-#[derive(Deserialize)]
-struct GitCommitBody {
-    cwd: Option<String>,
-    message: Option<String>,
 }
 
 pub struct ServerHandle {
@@ -631,7 +625,6 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
         ("/api/git/stash-file", "POST") => {
             git_file_action(state, request, GitFileAction::Stash).await
         }
-        ("/api/git/commit", "POST") => git_commit(state, request).await,
 
         ("/api/agent/commands", "GET") => state
             .prompts
@@ -761,9 +754,6 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
         }
         ("/api/git/diff", "GET") => {
             return git_diff(state, request).await;
-        }
-        ("/api/git/generate-commit-message", "POST") => {
-            one_shot::generate_commit_message_route(state, request).await
         }
         ("/api/app-info", "GET") => Ok(json!(native_app::load_app_info(state).await)),
         ("/api/native/update", "POST") => return Ok(native_app::update_route()),
@@ -1164,19 +1154,6 @@ async fn git_file_action(
     .await?
     .map_err(|error| api_error(StatusCode::CONFLICT, error))?;
     Ok(json!({"success":success}))
-}
-async fn git_commit(state: &ServerState, request: Request) -> ApiResult {
-    let body: GitCommitBody = api_body(request).await?;
-    let cwd = request_cwd(state, body.cwd.as_deref())?;
-    let message = required(
-        body.message.filter(|s| !s.is_empty()),
-        "Missing message parameter",
-    )?;
-    let task = tokio::task::spawn_blocking(move || commit_git(&cwd, &message, false));
-    match tokio::time::timeout(std::time::Duration::from_secs(30), task).await {
-        Ok(result) => Ok(json!(result?)),
-        Err(_) => Ok(json!({"success":false,"error":"Commit failed"})),
-    }
 }
 async fn git_graph(state: &ServerState, request: Request) -> ApiResult<Response> {
     let request_headers = request.headers().clone();
