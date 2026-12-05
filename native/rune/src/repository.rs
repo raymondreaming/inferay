@@ -72,6 +72,8 @@ pub struct RepositoryView {
     git_prompt: Option<actions::GitPrompt>,
     branch_menu_task: Option<Task>,
     branch_drag: Option<graph::BranchDrag>,
+    /// The commit whose badges are spread out under the pointer.
+    ref_stack: Option<String>,
     column_resize: Option<(String, f32, bool)>,
     selected_worktree: Option<String>,
     changes_height: f32,
@@ -164,6 +166,7 @@ impl RepositoryView {
             git_prompt: None,
             branch_menu_task: None,
             branch_drag: None,
+            ref_stack: None,
             column_resize: None,
             selected_worktree: None,
             changes_height: 246.,

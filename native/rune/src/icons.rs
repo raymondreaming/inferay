@@ -160,3 +160,18 @@ pub static CLAUDE: Icon = Icon {
     view: 1200.0,
     body: include_str!("../assets/icons/claude.svg"),
 };
+pub static GITHUB: Icon = Icon {
+    name: "Github",
+    view: 24.0,
+    body: include_str!("../assets/icons/Github.svg"),
+};
+pub static LAPTOP: Icon = Icon {
+    name: "Laptop",
+    view: 24.0,
+    body: include_str!("../assets/icons/Laptop.svg"),
+};
+pub static TREE: Icon = Icon {
+    name: "Tree",
+    view: 24.0,
+    body: include_str!("../assets/icons/Tree.svg"),
+};
