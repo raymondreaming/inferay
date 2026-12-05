@@ -668,13 +668,14 @@ fn arrow_keys_move_from_chat_into_the_graph_and_back_in_its_current_mode() {
     let (mut rt, first, _) = repository_workspace(directory.path());
     rt.state.repository_expanded = true;
     let arrow = |rt: &mut rune::Runtime<Workspace>, key: Key| press(rt, key, Mods::default());
-    // → with text in the composer moves the caret, not the view.
+    // → moves the caret through a draft, and from its end on to the graph.
     rt.state.conversations[0].input.set_content("draft");
+    arrow(&mut rt, Key::Left);
     arrow(&mut rt, Key::Right);
     assert!(!rt.state.repository);
-    rt.state.conversations[0].input.clear();
     arrow(&mut rt, Key::Right);
     assert!(rt.state.repository);
+    assert_eq!(rt.state.conversations[0].input.content(), "draft");
     assert!(
         rt.state.repository_expanded,
         "the graph keeps its full-screen mode"
