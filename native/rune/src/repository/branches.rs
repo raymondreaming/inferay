@@ -10,18 +10,59 @@ pub(super) struct BranchBadge {
     pub(super) label: String,
     pub(super) tint: u32,
     pub(super) is_head: bool,
-    pub(super) companion: bool,
+    /// Where the branch lives at this commit: a local branch, the same branch
+    /// on its remote, and a checkout in another worktree.
+    pub(super) local: bool,
+    pub(super) remote: bool,
+    pub(super) worktree: bool,
     pub(super) ghost: bool,
 }
 
 impl BranchBadge {
+    /// `refs` are the references at the same commit, so a local branch whose
+    /// remote copy points there too shows as pushed.
+    pub(super) fn new(
+        reference: &GitGraphRef,
+        refs: &[&GitGraphRef],
+        tint: u32,
+        repository: &str,
+    ) -> Self {
+        let remote = reference.kind == GitGraphRefKind::RemoteBranch;
+        Self {
+            label: reference.label.clone(),
+            tint,
+            is_head: reference.is_head,
+            local: !remote && reference.full_name.starts_with("refs/heads/"),
+            remote: remote
+                || refs.iter().any(|other| {
+                    other.kind == GitGraphRefKind::RemoteBranch && other.label == reference.label
+                }),
+            worktree: reference
+                .worktree_path
+                .as_deref()
+                .is_some_and(|path| path != repository),
+            ghost: false,
+        }
+    }
+
+    pub(super) fn fill(&self, bright: bool) -> rune::Color {
+        rgba((self.tint << 8) | if bright || self.is_head { 128 } else { 64 })
+    }
+
     pub(super) fn element(&self, highlight: bool) -> El {
         let fill = if highlight {
             rgb(0x405a80)
         } else {
-            rgba((self.tint << 8) | if self.is_head { 128 } else { 64 })
+            self.fill(false)
         };
-        let ink = Ink::detail().hex(if self.is_head { 0xffffffff } else { 0xffffff80 });
+        let ink = Ink::detail().hex(if self.is_head { 0xffffffff } else { 0xffffffb0 });
+        let glyph = |glyph| {
+            crate::ui::icon_sized(glyph, 11.).color(rgba(if self.is_head {
+                0xffffffff
+            } else {
+                0xffffffb0
+            }))
+        };
         let mut badge = row()
             .items_center()
             .gap(ui(4.))
@@ -30,13 +71,22 @@ impl BranchBadge {
             .px(ui(6.))
             .h(ui(17.))
             .radius(ui(2.))
-            .fill(fill)
-            .child(ink.line_text(self.label.clone()).shrink());
+            .fill(fill);
+        if self.is_head {
+            badge = badge.child(glyph(&crate::icons::CHECK));
+        }
+        badge = badge.child(ink.line_text(self.label.clone()).shrink());
+        for (shown, icon) in [
+            (self.worktree, &crate::icons::TREE),
+            (self.local, &crate::icons::LAPTOP),
+            (self.remote, &crate::icons::GITHUB),
+        ] {
+            if shown {
+                badge = badge.child(glyph(icon));
+            }
+        }
         if self.ghost {
             badge = badge.opacity(0.36);
-        }
-        if self.companion {
-            badge = badge.child(label(ink, "↗"));
         }
         badge
     }

@@ -348,6 +348,9 @@ impl RepositoryView {
             );
         }
         root = root.child(self.body());
+        if let Some(stack) = self.ref_stack_view() {
+            root = root.child(stack);
+        }
         if let Some((anchor, _, _)) = &self.git_menu {
             let point = match anchor {
                 MenuAnchor::Button => rune::memo::window_layout("git-operations")

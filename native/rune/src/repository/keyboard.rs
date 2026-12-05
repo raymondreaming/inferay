@@ -79,13 +79,6 @@ impl RepositoryView {
         }
     }
 
-    fn commit_drafts_focused(&self) -> bool {
-        self.commit_drafts
-            .borrow()
-            .values()
-            .any(|draft| draft.input.is_focused())
-    }
-
     /// Returns `None` when the key is not the repository's, otherwise whether
     /// the graph should close back to the chats.
     pub(super) fn navigate(&mut self, event: &KeyEvent, tx: &mut Tx) -> Option<bool> {
@@ -99,7 +92,7 @@ impl RepositoryView {
             tx.focus("repository", false);
             return Some(false);
         }
-        if self.git_prompt.is_some() || self.commit_drafts_focused() {
+        if self.git_prompt.is_some() {
             return None;
         }
         let key = key_name(event)?;

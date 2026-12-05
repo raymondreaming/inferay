@@ -3508,3 +3508,78 @@ while os.read(0, 65536):
             .is_empty()
     );
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn claude_turns_end_at_their_reply_while_background_tasks_run() {
+    let profile = tempfile::tempdir().unwrap();
+    let (project, _) = chat_fixture(profile.path());
+    // Like Claude Code: after its reply it stays up while a background task
+    // it started runs, and only exits once that task is done.
+    std::fs::write(
+        profile.path().join(".local/bin/claude"),
+        r#"#!/usr/bin/python3
+import json, os, time
+from pathlib import Path
+first = b''
+while not first.endswith(b'\n'):
+    first += os.read(0, 1)
+prompt = json.loads(first)['message']['content']
+print(json.dumps({'type':'system','subtype':'init','session_id':'background-session'}), flush=True)
+if prompt == 'Watch it':
+    Path('watcher.pid').write_text(str(os.getpid()))
+    print(json.dumps({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'watch'}]}), flush=True)
+    print(json.dumps({'type':'result','result':'Watching','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
+    time.sleep(600)
+print(json.dumps({'type':'result','result':f'answered {prompt}','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
+"#,
+    )
+    .unwrap();
+    let runtime = runtime(profile.path());
+    let chat = chats(&runtime, profile.path());
+    let cwd = profile.path().join("projects").join(project);
+    let message = |text: &str| crate::chat_runtime::SendMessageInput {
+        pane_id: "background-tasks".into(),
+        agent_kind: "claude".into(),
+        text: text.into(),
+        client_message_id: Some(text.into()),
+        cwd: cwd.clone(),
+        cwd_provided: true,
+        ..Default::default()
+    };
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        chat.send_message(message("Watch it")),
+    )
+    .await
+    .expect("the turn ends at Claude's reply, not when its background task does");
+    let watcher = std::fs::read_to_string(cwd.join("watcher.pid")).unwrap();
+    let alive = || {
+        std::process::Command::new("kill")
+            .args(["-0", watcher.trim()])
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(alive(), "the background task keeps running after the turn");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        chat.send_message(message("Next")),
+    )
+    .await
+    .unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while alive() {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("the next turn ends the previous process before resuming its session");
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    let transcript = persistence
+        .read_transcript("background-tasks")
+        .await
+        .unwrap();
+    assert!(transcript.iter().any(|m| m.content == "Watching"));
+    assert!(transcript.iter().any(|m| m.content == "answered Next"));
+}

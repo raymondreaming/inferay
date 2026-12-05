@@ -483,18 +483,19 @@ impl RepositoryView {
                     .iter()
                     .find(|commit| commit.hash == *hash)
                     .map_or(0, |commit| commit.color_index);
-                let badge = graph::BranchBadge {
-                    label: reference.map_or_else(|| target.clone(), |r| r.label.clone()),
-                    tint: self.commit_tint(color),
-                    is_head: reference.is_some_and(|r| r.is_head),
-                    companion: reference.is_some_and(|r| {
-                        r.kind != GitGraphRefKind::RemoteBranch
-                            && refs.iter().any(|other| {
-                                other.kind == GitGraphRefKind::RemoteBranch
-                                    && other.label == r.label
-                            })
-                    }),
-                    ghost: false,
+                let tint = self.commit_tint(color);
+                let refs: Vec<&GitGraphRef> = refs.iter().collect();
+                let badge = match reference {
+                    Some(reference) => graph::BranchBadge::new(reference, &refs, tint, &self.path),
+                    None => graph::BranchBadge {
+                        label: target.clone(),
+                        tint,
+                        is_head: false,
+                        local: true,
+                        remote: false,
+                        worktree: false,
+                        ghost: false,
+                    },
                 };
                 entry = entry.on_drag(super::branches::branch_drag(
                     &self.path,

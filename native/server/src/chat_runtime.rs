@@ -151,6 +151,9 @@ struct ChatSession {
     session_id: Option<String>,
     clients: HashMap<ClientId, broadcast::Sender<axum::extract::ws::Utf8Bytes>>,
     current_handle: Option<AgentProcessHandle>,
+    /// The last turn's handle. Its Claude process lives on only while
+    /// background tasks it started still run.
+    finished_handle: Option<AgentProcessHandle>,
     turn_active: bool,
     run_status: ChatRunStatus,
     summary_started: bool,
@@ -732,7 +735,10 @@ impl ChatRuntime {
             state.goal = None;
             state.turn_active = false;
             state.clients.clear();
-            if let Some(handle) = state.current_handle.take() {
+            for handle in [state.current_handle.take(), state.finished_handle.take()]
+                .into_iter()
+                .flatten()
+            {
                 handle.kill();
             }
         }
@@ -1167,6 +1173,7 @@ impl ChatRuntime {
                 .into_iter()
                 .collect(),
             current_handle: None,
+            finished_handle: None,
             turn_active: false,
             run_status: ChatRunStatus::default(),
             summary_started: false,
@@ -1369,6 +1376,11 @@ impl ChatRuntime {
             if let Some(run) = &state.automation {
                 handle = handle.with_tools(run.tools.clone());
             }
+            // A new turn resumes the session, so the last one's process must not
+            // keep writing to it.
+            if let Some(finished) = state.finished_handle.take() {
+                finished.kill();
+            }
             state.current_handle = Some(handle.clone());
             let project_context = project.map(|(id,instructions,dir)|format!("<inferay-project>Project ID: {id}\nManaged files: {}\n{instructions}\nUse inferay_projects to discover and prepare resources, files, and automations. Put newly created tools and plugin files in this managed directory unless the user specifies another location. Never edit the database directly. An automation is a scheduled or manually triggered task with execution settings; a skill is reusable instructions. For automation requests, first call inferay_projects help for the current file format and supported commands. Do not also create a skill unless explicitly requested. Definition writes and execution approval require a user action. Never claim saved or enabled before a successful result.</inferay-project>",dir.display()));
             let developer_instructions = [
@@ -1448,7 +1460,7 @@ impl ChatRuntime {
         .await;
         {
             let mut state = session.lock().await;
-            state.current_handle = None;
+            state.finished_handle = state.current_handle.take();
             state.turn_failed |= executed.trim().is_empty();
         }
         diagnostics["providerTiming"] = measured_handle.diagnostics();

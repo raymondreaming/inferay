@@ -1,7 +1,7 @@
 use super::changes::label;
 use super::*;
 use crate::colors::{rgb, rgba};
-use crate::ui::{Ink, MEDIUM, button_ink};
+use crate::ui::{Ink, MEDIUM};
 use crate::zoom::ui;
 use rune::{Cursor, Drag, El, GrowthSpec, Phase, ScrollSpec, col, el, row};
 use std::borrow::Cow;
@@ -462,6 +462,91 @@ impl RepositoryView {
         line
     }
 
+    /// The references a commit shows as badges: a remote branch pointing at
+    /// the same commit as its local branch folds into that badge.
+    pub(super) fn badge_refs<'a>(refs: &[&'a GitGraphRef]) -> Vec<&'a GitGraphRef> {
+        refs.iter()
+            .copied()
+            .filter(|r| {
+                r.kind != GitGraphRefKind::RemoteBranch
+                    || !refs.iter().any(|other| {
+                        other.kind != GitGraphRefKind::RemoteBranch && other.label == r.label
+                    })
+            })
+            .collect()
+    }
+
+    /// One reference badge: hover brightens it, a press selects its commit,
+    /// a double press checks a branch out, and dragging it onto another
+    /// branch opens the branch operations.
+    pub(super) fn ref_badge(
+        &self,
+        key: String,
+        commit: &GraphCommit,
+        reference: &GitGraphRef,
+        refs: &[&GitGraphRef],
+        tint: u32,
+        ghost: bool,
+    ) -> El {
+        let mut badge = BranchBadge::new(reference, refs, tint, &self.path);
+        badge.ghost = ghost;
+        let branch = reference.full_name.starts_with("refs/heads/")
+            || reference.kind == GitGraphRefKind::RemoteBranch;
+        let name = reference
+            .full_name
+            .strip_prefix("refs/heads/")
+            .unwrap_or(&reference.full_name)
+            .to_owned();
+        let highlight = branch
+            && self
+                .branch_drag
+                .as_ref()
+                .is_some_and(|drag| drag.active && drag.target.as_deref() == Some(name.as_str()));
+        let mut element = badge.element(highlight);
+        if !highlight {
+            element = crate::ui::swap_fill(
+                element,
+                &format!("{key}-{}", self.path),
+                Some(badge.fill(false)),
+                badge.fill(true),
+            );
+        }
+        let hash = reference.target.clone();
+        let references = if ghost {
+            vec![reference.clone()]
+        } else {
+            commit.refs.clone()
+        };
+        let path = self.path.clone();
+        let id = commit.id.clone();
+        element = element
+            .key(key)
+            .data(super::branches::BranchTarget(reference.full_name.clone()))
+            .role("button")
+            .label(format!("Reference {}", reference.display_name))
+            .on_secondary_press(move |s: &mut Workspace, press, _| {
+                if let Some(view) = s.repository_views.get_mut(&path) {
+                    view.branch_menu = None;
+                    view.branch_menu_task = None;
+                    view.ref_stack = None;
+                    view.git_menu = Some((
+                        MenuAnchor::Point(press.x, press.y),
+                        hash.clone(),
+                        references.clone(),
+                    ));
+                }
+            })
+            .on_press_tx(act(&self.path, move |view, _| {
+                view.keyboard_scope = "graph";
+                view.keyboard_active = true;
+                view.select_commit_id(&id)
+            }));
+        if branch {
+            element = element.on_drag(branch_drag(&self.path, name, badge, false));
+        }
+        element
+    }
+
     #[allow(clippy::too_many_arguments)]
     fn refs_cell(
         &self,
@@ -474,97 +559,36 @@ impl RepositoryView {
         has_connector: bool,
     ) -> El {
         let mut cell = cell.clip_rounded(0.).px(ui(8.));
-        if let Some(primary) = refs.first().copied() {
-            let companion = refs
-                .iter()
-                .skip(1)
-                .filter(|r| {
-                    r.kind == GitGraphRefKind::RemoteBranch
-                        && primary.kind != GitGraphRefKind::RemoteBranch
-                        && r.label == primary.label
-                })
-                .count();
-            let extra = refs.len() - 1 - companion;
-            let badge = BranchBadge {
-                label: primary.label.clone(),
+        let shown = Self::badge_refs(refs);
+        if let Some(primary) = shown.first().copied() {
+            let extra = shown.len() - 1;
+            cell = cell.child(self.ref_badge(
+                format!("branch-label-{}", primary.full_name),
+                commit,
+                primary,
+                refs,
                 tint,
-                is_head: primary.is_head,
-                companion: companion > 0,
-                ghost: ghost_visible,
-            };
-            let branch = primary.full_name.starts_with("refs/heads/")
-                || primary.kind == GitGraphRefKind::RemoteBranch;
-            let name = primary
-                .full_name
-                .strip_prefix("refs/heads/")
-                .unwrap_or(&primary.full_name)
-                .to_owned();
-            let highlight = branch
-                && self.branch_drag.as_ref().is_some_and(|drag| {
-                    drag.active && drag.target.as_deref() == Some(name.as_str())
-                });
-            let hash = primary.target.clone();
-            let references = if ghost_visible {
-                vec![primary.clone()]
-            } else {
-                commit.refs.clone()
-            };
-            let path = self.path.clone();
-            let id = commit.id.clone();
-            let mut element = badge
-                .element(highlight)
-                .key(format!("branch-label-{}", primary.full_name))
-                .data(super::branches::BranchTarget(primary.full_name.clone()))
-                .role("button")
-                .label(format!("Reference {}", primary.display_name))
-                .on_secondary_press(move |s: &mut Workspace, press, _| {
-                    if let Some(view) = s.repository_views.get_mut(&path) {
-                        view.branch_menu = None;
-                        view.branch_menu_task = None;
-                        view.git_menu = Some((
-                            MenuAnchor::Point(press.x, press.y),
-                            hash.clone(),
-                            references.clone(),
-                        ));
-                    }
-                })
-                .on_press_tx(act(&self.path, move |view, _| {
-                    view.keyboard_scope = "graph";
-                    view.keyboard_active = true;
-                    view.select_commit_id(&id)
-                }));
-            if branch {
-                element = element.on_drag(branch_drag(&self.path, name, badge, false));
-            }
-            cell = cell.child(element);
+                ghost_visible,
+            ));
             if extra > 0 {
-                let hash = commit.hash.clone();
-                let references = commit.refs.clone();
-                let path = self.path.clone();
                 cell = cell.child(
-                    button_ink(&format!("+{extra}"), Ink::small().hex(0xebebebb8))
+                    label(Ink::small().hex(0xebebebb8), format!("+{extra}"))
                         .key(format!("extra-refs-{index}"))
-                        .px(ui(4.))
-                        .on_drag(move |s: &mut Workspace, drag: &mut Drag, _: &mut Tx| {
-                            if drag.phase != Phase::Up
-                                || drag.cancelled()
-                                || drag.dx.hypot(drag.dy) > 4.
-                            {
-                                return;
-                            }
-                            if let Some(view) = s.repository_views.get_mut(&path) {
-                                let [x, y] = drag.window_point();
-                                view.branch_menu = None;
-                                view.branch_menu_task = None;
-                                view.git_menu = Some((
-                                    MenuAnchor::Point(x, y),
-                                    hash.clone(),
-                                    references.clone(),
-                                ));
-                            }
-                        }),
+                        .px(ui(4.)),
                 );
             }
+            // Hovering a commit's badges spreads every branch at it below the
+            // first, where each one can be checked out.
+            let path = self.path.clone();
+            let stack = (extra > 0).then(|| commit.id.clone());
+            cell = cell.on_hover_change(move |s: &mut Workspace, inside, tx| {
+                match s.repository_views.get_mut(&path) {
+                    Some(view) if inside && view.ref_stack != stack => {
+                        view.ref_stack = stack.clone()
+                    }
+                    _ => tx.live_only(),
+                }
+            });
         }
         if has_connector {
             cell = cell.child(
@@ -576,6 +600,53 @@ impl RepositoryView {
             );
         }
         cell
+    }
+
+    /// The badges of the hovered commit, spread one under another over the
+    /// graph, starting where its first badge sits.
+    pub(super) fn ref_stack_view(&self) -> Option<El> {
+        let id = self.ref_stack.as_ref()?;
+        let commit = self.graph.commits.iter().find(|commit| &commit.id == id)?;
+        let refs: Vec<&GitGraphRef> = commit.refs.iter().collect();
+        let shown = Self::badge_refs(&refs);
+        let [x, y, ..] =
+            rune::memo::window_layout(&format!("branch-label-{}", shown.first()?.full_name))?;
+        let tint = self.commit_tint(commit.color_index);
+        let mut stack = col()
+            .key("ref-stack")
+            .gap(ui(3.))
+            .padding(ui(3.))
+            .radius(ui(3.))
+            .fill(rgba(0x141414f0));
+        for reference in &shown {
+            stack = stack.child(self.ref_badge(
+                format!("stacked-ref-{}", reference.full_name),
+                commit,
+                reference,
+                &refs,
+                tint,
+                false,
+            ));
+        }
+        let path = self.path.clone();
+        Some(
+            stack
+                .hover_delays(
+                    std::time::Duration::ZERO,
+                    std::time::Duration::from_millis(150),
+                )
+                .on_hover_change(move |s: &mut Workspace, inside, _| {
+                    if !inside && let Some(view) = s.repository_views.get_mut(&path) {
+                        view.ref_stack = None;
+                    }
+                })
+                .pin(
+                    Some(x - self.origin[0] - ui(3.)),
+                    Some(y - self.origin[1] - ui(3.)),
+                    None,
+                    None,
+                ),
+        )
     }
 }
 

@@ -361,3 +361,70 @@ fn clicking_another_row_leaves_no_fading_fill_in_the_previous_graph_cell() {
         "previous row still painted: {lingering:?}"
     );
 }
+
+#[test]
+fn hovering_stacked_branches_spreads_them_and_a_double_click_checks_one_out() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    init_repo(&root, "main");
+    std::fs::write(root.join("file.txt"), "base\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "Base"]);
+    git(&root, &["branch", "feature"]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = elsewhere.path().join("side");
+    git(
+        &root,
+        &["worktree", "add", "-b", "side", worktree.to_str().unwrap()],
+    );
+    let mut rt = loaded(&root);
+    assert!(rect(&rt, "ref-stack").is_none());
+    let main = center(&rt, "branch-label-refs/heads/main");
+    rt.pointer_move(main.0, main.1);
+    frames(&mut rt, 3);
+    for name in ["main", "feature", "side"] {
+        assert!(
+            rect(&rt, &format!("stacked-ref-refs/heads/{name}")).is_some(),
+            "{name} is in the hovered stack"
+        );
+    }
+    let commit = &repo(&rt)
+        .graph
+        .commits
+        .iter()
+        .find(|c| c.message == "Base")
+        .unwrap()
+        .clone();
+    let refs: Vec<&GitGraphRef> = commit.refs.iter().collect();
+    let badge = |name: &str| {
+        let reference = refs.iter().find(|r| r.label == name).unwrap();
+        BranchBadge::new(reference, &refs, 0, &repo(&rt).path)
+    };
+    assert!(badge("main").is_head && badge("main").local && !badge("main").worktree);
+    assert!(
+        badge("side").worktree,
+        "a branch checked out elsewhere shows its tree"
+    );
+    let feature = center(&rt, "stacked-ref-refs/heads/feature");
+    rt.pointer_move(feature.0, feature.1);
+    frames(&mut rt, 2);
+    click_at(&mut rt, feature);
+    rt.pointer_down(feature.0, feature.1);
+    rt.frame(1. / 60.);
+    rt.pointer_up(feature.0, feature.1);
+    frames(&mut rt, 2);
+    run_until(&mut rt, |s| {
+        let view = s.repository_views.values().next().unwrap();
+        !view.mutating && !view.loading
+    });
+    assert_eq!(git(&root, &["branch", "--show-current"]), "feature");
+    rt.pointer_move(5., 690.);
+    frames(&mut rt, 20);
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    frames(&mut rt, 3);
+    assert!(
+        rect(&rt, "ref-stack").is_none(),
+        "leaving the stack folds it"
+    );
+}

@@ -188,11 +188,12 @@ impl Workspace {
             move |s: &mut Workspace| &mut s.conversations[index].input,
         )
         .on_input_key(move |s: &mut Workspace, event, tx| {
-            // → from an empty composer moves to the graph; with text it moves the caret.
+            // → moves the caret through a draft, and from its end on to the graph.
+            let edit = &s.conversations[index].input.edit;
             let to_graph = matches!(event.key, rune::Key::Right)
                 && event.mods == rune::Mods::default()
-                && s.conversations[index].input.content().is_empty()
-                && s.conversations[index].images.is_empty();
+                && !edit.is_composing()
+                && edit.range() == (edit.text.len(), edit.text.len());
             (to_graph && s.show_graph(None, tx)) || s.completion_key(index, event, tx)
         })
         .on_input_change(move |s: &mut Workspace, _| s.draft_changed(index));

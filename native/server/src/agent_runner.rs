@@ -593,6 +593,10 @@ async fn run_claude(
     let mut control_open = true;
     // Steers written to stdin and not yet replayed by Claude: (written, original).
     let mut steering: Vec<(String, String)> = Vec::new();
+    // Claude outlives its final reply while background tasks it started run,
+    // then answers their completion on its own. That tail is not this turn.
+    let mut background_tasks = false;
+    let mut outlives_turn = false;
 
     loop {
         tokio::select! {
@@ -640,14 +644,21 @@ async fn run_claude(
                                 .push(ProtocolEmission::UserInputAcknowledged { text: original });
                         }
                     }
+                    if event["subtype"] == "background_tasks_changed" {
+                        background_tasks = event["tasks"].as_array().is_some_and(|tasks| !tasks.is_empty());
+                    }
                     // Closing stdin ends Claude once its reply is done. A steer it
                     // has not read yet keeps it open for one more turn.
                     if event["type"] == "result" && (steering.is_empty() || handle.is_cancelled()) {
                         stdin = None;
                         handle.clear_control();
+                        outlives_turn = background_tasks && !handle.is_cancelled();
                     }
                     protocol.handle_event(context, &event);
                     flush_emissions(context, emissions).await;
+                    if outlives_turn {
+                        break;
+                    }
                 }
                 Err(error) => {
                     if !handle.is_cancelled() {
@@ -661,6 +672,17 @@ async fn run_claude(
     }
     handle.clear_control();
     drop(stdin);
+    if outlives_turn {
+        // Keep draining so Claude never blocks on a full pipe. The session
+        // kills it when the next turn starts or the pane closes.
+        let handle = handle.clone();
+        tokio::spawn(async move {
+            while let Ok(Some(_)) = stdout.next().await {}
+            let _ = child.wait().await;
+            handle.set_pid(None);
+        });
+        return protocol.last_assistant_message;
+    }
     let exit = child.wait().await;
     handle.set_pid(None);
     let stderr = stderr.await.unwrap_or_default().0.trim().to_string();

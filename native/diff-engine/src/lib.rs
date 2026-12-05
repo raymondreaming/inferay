@@ -2354,37 +2354,6 @@ pub fn stash_git_file(cwd: &str, file_path: &str) -> Result<(), String> {
     git_exec::run_git_bytes(&args, cwd, Duration::from_secs(30)).map(|_| ())
 }
 
-pub fn commit_git(cwd: &str, message: &str, amend: bool) -> GitCommitResult {
-    if message.trim().is_empty() {
-        return GitCommitResult {
-            success: false,
-            hash: None,
-            error: Some("Commit message is required".to_string()),
-        };
-    }
-    let arguments = if amend {
-        vec!["commit", "--amend", "-m", message]
-    } else {
-        vec!["commit", "-m", message]
-    };
-    let state = remote::state(cwd);
-    let _guard = state.lock().unwrap();
-    if let Err(error) = git_exec::run_git_bytes(&arguments, cwd, Duration::from_secs(120)) {
-        return GitCommitResult {
-            success: false,
-            hash: None,
-            error: Some(error),
-        };
-    }
-    let hash = current_git_head(cwd);
-
-    GitCommitResult {
-        success: true,
-        hash,
-        error: None,
-    }
-}
-
 pub fn get_git_status(cwd: &str) -> Option<GitStatusResult> {
     let mut status = git_status(cwd, true)?;
     let metadata: Vec<_> = status
@@ -4235,37 +4204,6 @@ mod image_diff_tests {
 #[cfg(test)]
 mod commit_preview_tests {
     use super::*;
-
-    #[test]
-    fn commits_only_staged_changes_and_amends_without_adding_history() {
-        let temp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(temp.path()).unwrap();
-        let cwd = root.to_str().unwrap();
-        let git = |args: &[&str]| run_git(args, cwd).unwrap();
-        git(&["init", "-b", "main"]);
-        git(&["config", "user.email", "fixture@example.invalid"]);
-        git(&["config", "user.name", "Fixture"]);
-        git(&["config", "commit.gpgsign", "false"]);
-        std::fs::write(root.join("file.txt"), "staged").unwrap();
-        git(&["add", "file.txt"]);
-        std::fs::write(root.join("file.txt"), "unstaged").unwrap();
-        let commit = commit_git(cwd, "Initial message", false);
-        assert!(commit.success, "{:?}", commit.error);
-        assert_eq!(commit.hash, current_git_head(cwd));
-        assert_eq!(git(&["show", "HEAD:file.txt"]), "staged");
-        let amended = commit_git(cwd, "Amended message", true);
-        assert!(amended.success, "{:?}", amended.error);
-        assert_ne!(commit.hash, amended.hash);
-        assert_eq!(git(&["rev-list", "--count", "HEAD"]).trim(), "1");
-        assert_eq!(git(&["log", "-1", "--format=%s"]).trim(), "Amended message");
-        assert_eq!(
-            std::fs::read_to_string(root.join("file.txt")).unwrap(),
-            "unstaged"
-        );
-        let empty = commit_git(cwd, "Nothing staged", false);
-        assert!(!empty.success);
-        assert!(empty.error.unwrap().contains("no changes added"));
-    }
 
     #[test]
     fn large_text_and_long_unicode_lines_remain_viewable() {

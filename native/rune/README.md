@@ -89,7 +89,7 @@ Repository controls: dragged branch badges use the same rendering as their sourc
 
 The New menu in the title bar creates a chat, project, or repository link. Chat and repository actions target the current project; project creation uses the canonical project writer and only adds the workspace after a successful save. Sidebar chat titles wrap. Dropdowns share the dark menu surface, and toolbar menus open from their button bounds rather than the pointer position.
 
-The Changes panel keeps a commit message composer below staged/unstaged files. Commit writes staged changes; Amend preloads the last message and replaces HEAD. Generate uses the authenticated Codex CLI with `gpt-6-luna`, low reasoning, an ephemeral session and isolated configuration. Drafts remain separate per worktree and survive failed operations. Image diffs render before/after previews (including SVG), with only the available side for added/deleted files. Text previews allow up to 8 MiB combined content and 100,000 lines; individual lines above 8,000 characters are visibly truncated without hiding the rest of the file.
+Image diffs render before/after previews (including SVG), with only the available side for added/deleted files. Text previews allow up to 8 MiB combined content and 100,000 lines; individual lines above 8,000 characters are visibly truncated without hiding the rest of the file.
 
 ## Interaction notes
 
