@@ -481,6 +481,7 @@ pub async fn run_agent(
     tracker: &RuntimePidTracker,
     context: &mut AgentProtocolContext,
     emissions: &ProtocolSender,
+    live: &mut Option<LiveClaude>,
 ) -> String {
     match kind {
         inferay_core::agent_kind::AgentKind::Codex => {
@@ -495,7 +496,7 @@ pub async fn run_agent(
             .await
         }
         inferay_core::agent_kind::AgentKind::Claude => {
-            run_claude(run, handle, context, emissions).await
+            run_claude(run, handle, tracker, context, emissions, live).await
         }
         inferay_core::agent_kind::AgentKind::Afk => {
             afk::run_afk(run, handle, tracker, context, emissions).await
@@ -503,89 +504,227 @@ pub async fn run_agent(
     }
 }
 
+/// A Claude process kept between turns, as Claude Code keeps its terminal
+/// session: stdin stays open, so background tasks, monitors and wakeups can
+/// start turns of their own. Dropping it ends the process and its tasks.
+pub(crate) struct LiveClaude {
+    child: tokio::process::Child,
+    stdin: tokio::process::ChildStdin,
+    stdout: ProviderFrames<tokio::process::ChildStdout>,
+    stderr: tokio::task::JoinHandle<(String, Option<std::io::Error>)>,
+    bridge: crate::agent_tools_mcp::ToolBridge,
+    _mcp_config: Option<tempfile::NamedTempFile>,
+    tracker: RuntimePidTracker,
+    pid: u32,
+    binary: PathBuf,
+    cwd: PathBuf,
+    model: Option<String>,
+    mcp_servers: Option<Vec<String>>,
+    session_id: Option<String>,
+    /// Instruction paragraphs Claude has already been given.
+    instructions: std::collections::HashSet<String>,
+    /// The event that opened a turn Claude started while idle.
+    opening: Option<Value>,
+}
+
+impl Drop for LiveClaude {
+    fn drop(&mut self) {
+        if self.child.id().is_some() {
+            tree_kill(self.pid);
+        }
+        self.tracker.untrack_pid(self.pid);
+    }
+}
+
+impl LiveClaude {
+    async fn spawn(
+        run: &ProviderRun<'_>,
+        handle: &AgentProcessHandle,
+        tracker: &RuntimePidTracker,
+        emissions: &ProtocolSender,
+    ) -> Result<Self, String> {
+        let scoped_mcp = run
+            .invocation
+            .mcp_servers
+            .as_deref()
+            .map(|wanted| crate::agent_mcp::claude(wanted, run.env, &run.invocation.cwd))
+            .transpose()?;
+        let bridge = crate::agent_tools_mcp::ToolBridge::start(handle.clone(), emissions.clone())
+            .await
+            .map_err(|error| format!("Inferay tools could not start: {error}"))?;
+        if let Some(scoped) = &scoped_mcp {
+            (|| -> Result<(), String> {
+                let mut config: Value =
+                    serde_json::from_reader(scoped.reopen().map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                let internal: Value =
+                    serde_json::from_reader(bridge.config.reopen().map_err(|e| e.to_string())?)
+                        .map_err(|e| e.to_string())?;
+                config["mcpServers"]["inferay"] = internal["mcpServers"]["inferay"].clone();
+                scoped.as_file().set_len(0).map_err(|e| e.to_string())?;
+                serde_json::to_writer(scoped.reopen().map_err(|e| e.to_string())?, &config)
+                    .map_err(|e| e.to_string())
+            })()
+            .map_err(|error| format!("Inferay tool configuration failed: {error}"))?;
+        }
+        let config_path = scoped_mcp.as_ref().map(|scoped| scoped.path());
+        let mut arguments = claude_invocation_args(run, config_path);
+        if config_path.is_none() {
+            arguments.extend([
+                "--mcp-config".into(),
+                bridge.config.path().to_string_lossy().into_owned(),
+            ]);
+        }
+        let mut child = spawn_direct(&arguments, &run.invocation.cwd, run.env, Stdio::piped())
+            .map_err(|error| error.to_string())?;
+        let pid = child.id().unwrap_or_default();
+        tracker.track_pid(pid);
+        Ok(Self {
+            stdin: child.stdin.take().expect("piped stdin"),
+            stdout: ProviderFrames::new(child.stdout.take().expect("piped stdout")),
+            stderr: tokio::spawn(drain_bounded(child.stderr.take().expect("piped stderr"))),
+            child,
+            bridge,
+            _mcp_config: scoped_mcp,
+            tracker: tracker.clone(),
+            pid,
+            binary: run.binary.to_owned(),
+            cwd: run.invocation.cwd.clone(),
+            model: run.invocation.model.clone(),
+            mcp_servers: run.invocation.mcp_servers.clone(),
+            session_id: run.invocation.session_id.clone(),
+            instructions: paragraphs(run.invocation.developer_instructions.as_deref())
+                .map(str::to_owned)
+                .collect(),
+            opening: None,
+        })
+    }
+
+    /// A turn can reuse this process only with the settings it started with.
+    pub(crate) fn serves(&self, binary: &Path, invocation: &CodexInvocationContext) -> bool {
+        self.binary == binary
+            && self.cwd == invocation.cwd
+            && self.model == invocation.model
+            && self.mcp_servers == invocation.mcp_servers
+            && self.session_id == invocation.session_id
+    }
+
+    /// The system prompt is fixed when Claude starts, so instructions it has
+    /// not seen yet (memory recalled for this message, newly activated skills)
+    /// travel with the message instead.
+    fn brief(&mut self, instructions: Option<&str>, prompt: &str) -> String {
+        let fresh = paragraphs(instructions)
+            .filter(|paragraph| self.instructions.insert((*paragraph).to_owned()))
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if fresh.is_empty() {
+            return prompt.to_owned();
+        }
+        format!("<inferay-turn-context>\n{fresh}\n</inferay-turn-context>\n\n{prompt}")
+    }
+
+    /// Wait while idle until Claude starts a turn on its own. Notices about
+    /// its tasks come first and carry nothing for the chat. False once the
+    /// process has ended.
+    pub(crate) async fn next_turn(&mut self) -> bool {
+        loop {
+            let Ok(Some(line)) = self.stdout.next().await else {
+                return false;
+            };
+            let Some(event) = parse_ndjson(&line) else {
+                continue;
+            };
+            if matches!(
+                event["type"].as_str(),
+                Some("assistant" | "stream_event" | "user" | "result")
+            ) || event["subtype"] == "init"
+            {
+                self.opening = Some(event);
+                return true;
+            }
+        }
+    }
+
+    async fn write(&mut self, text: &str) -> Result<(), String> {
+        let mut line = json!({"type":"user","message":{"role":"user","content":text}}).to_string();
+        line.push('\n');
+        self.stdin
+            .write_all(line.as_bytes())
+            .await
+            .map_err(|error| error.to_string())?;
+        self.stdin.flush().await.map_err(|error| error.to_string())
+    }
+}
+
+fn paragraphs(text: Option<&str>) -> impl Iterator<Item = &str> {
+    text.unwrap_or_default()
+        .split("\n\n")
+        .map(str::trim)
+        .filter(|paragraph| !paragraph.is_empty())
+}
+
+/// Run one turn on `live`, starting Claude if there is none. An empty prompt
+/// is a turn Claude started itself. The process stays in `live` after its
+/// reply and is taken out once it has ended.
 async fn run_claude(
     run: ProviderRun<'_>,
     handle: &AgentProcessHandle,
+    tracker: &RuntimePidTracker,
     context: &mut AgentProtocolContext,
     emissions: &ProtocolSender,
+    live: &mut Option<LiveClaude>,
 ) -> String {
-    let scoped_mcp = match run
-        .invocation
-        .mcp_servers
-        .as_deref()
-        .map(|wanted| crate::agent_mcp::claude(wanted, run.env, &run.invocation.cwd))
-        .transpose()
+    // A kept process that ended on its own is replaced.
+    if live
+        .as_mut()
+        .is_some_and(|process| !matches!(process.child.try_wait(), Ok(None)))
     {
-        Ok(config) => config,
-        Err(error) => {
-            emit_error(context, error);
-            flush_emissions(context, emissions).await;
+        *live = None;
+    }
+    let reused = live.is_some();
+    if !reused {
+        if run.prompt.is_empty() {
             return String::new();
         }
-    };
-    let bridge =
-        match crate::agent_tools_mcp::ToolBridge::start(handle.clone(), emissions.clone()).await {
-            Ok(bridge) => bridge,
+        match LiveClaude::spawn(&run, handle, tracker, emissions).await {
+            Ok(process) => *live = Some(process),
             Err(error) => {
-                emit_error(context, format!("Inferay tools could not start: {error}"));
+                if !handle.is_cancelled() {
+                    emit_error(context, error);
+                }
                 flush_emissions(context, emissions).await;
                 return String::new();
             }
+        }
+    }
+    let process = live.as_mut().expect("Claude process");
+    process.bridge.serve(handle.clone(), emissions.clone());
+    handle.set_pid(process.child.id());
+    handle.mark(if reused {
+        "processReused"
+    } else {
+        "processSpawned"
+    });
+    // A message written into a kept process may land while Claude is still in
+    // a turn it started itself; this turn ends only after Claude reads it.
+    let mut prompt_unread = None;
+    if !run.prompt.is_empty() {
+        let prompt = if reused {
+            process.brief(run.invocation.developer_instructions.as_deref(), run.prompt)
+        } else {
+            run.prompt.to_owned()
         };
-    let config_path = if let Some(scoped) = &scoped_mcp {
-        let merged = (|| -> Result<(), String> {
-            let mut config: Value =
-                serde_json::from_reader(scoped.reopen().map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            let internal: Value =
-                serde_json::from_reader(bridge.config.reopen().map_err(|e| e.to_string())?)
-                    .map_err(|e| e.to_string())?;
-            config["mcpServers"]["inferay"] = internal["mcpServers"]["inferay"].clone();
-            scoped.as_file().set_len(0).map_err(|e| e.to_string())?;
-            serde_json::to_writer(scoped.reopen().map_err(|e| e.to_string())?, &config)
-                .map_err(|e| e.to_string())
-        })();
-        if let Err(error) = merged {
+        if let Err(error) = process.write(&prompt).await {
             emit_error(
                 context,
-                format!("Inferay tool configuration failed: {error}"),
+                format!("Claude did not accept the prompt: {error}"),
             );
             flush_emissions(context, emissions).await;
+            live.take();
+            handle.set_pid(None);
             return String::new();
         }
-        Some(scoped.path())
-    } else {
-        None
-    };
-    let mut arguments = claude_invocation_args(&run, config_path);
-    if config_path.is_none() {
-        arguments.extend([
-            "--mcp-config".into(),
-            bridge.config.path().to_string_lossy().into_owned(),
-        ]);
-    }
-    let spawn = spawn_direct(&arguments, &run.invocation.cwd, run.env, Stdio::piped());
-    let mut child = match spawn {
-        Ok(child) => child,
-        Err(error) => {
-            if !handle.is_cancelled() {
-                emit_error(context, error.to_string());
-            }
-            flush_emissions(context, emissions).await;
-            return String::new();
-        }
-    };
-    handle.set_pid(child.id());
-    handle.mark("processSpawned");
-    let stderr = tokio::spawn(drain_bounded(child.stderr.take().expect("piped stderr")));
-    let mut stdout = ProviderFrames::new(child.stdout.take().expect("piped stdout"));
-    let mut stdin = child.stdin.take();
-    if let Err(error) = write_claude_message(stdin.as_mut(), run.prompt).await {
-        emit_error(
-            context,
-            format!("Claude did not accept the prompt: {error}"),
-        );
-        stdin = None;
+        prompt_unread = reused.then_some(prompt);
     }
     let mut protocol = ClaudeProtocolState::default();
     let (control_tx, mut control_rx) = mpsc::unbounded_channel();
@@ -593,99 +732,113 @@ async fn run_claude(
     let mut control_open = true;
     // Steers written to stdin and not yet replayed by Claude: (written, original).
     let mut steering: Vec<(String, String)> = Vec::new();
-    // Claude outlives its final reply while background tasks it started run,
-    // then answers their completion on its own. That tail is not this turn.
-    let mut background_tasks = false;
-    let mut outlives_turn = false;
+    let mut opening = process.opening.take();
 
-    loop {
-        tokio::select! {
-            control = control_rx.recv(), if control_open => match control {
-                Some(ProviderControl::Steer { text, images, response }) => {
-                    let written = claude_message(&text, &images);
-                    let result = write_claude_message(stdin.as_mut(), &written).await;
-                    if result.is_ok() {
-                        steering.push((written, text));
-                    }
-                    let _ = response.send(result);
-                }
-                Some(ProviderControl::Respond { response, .. }) => {
-                    let _ = response.send(Err("Claude has no pending provider requests".into()));
-                }
-                Some(ProviderControl::Interrupt) => {}
-                None => control_open = false,
-            },
-            read = stdout.next() => match read {
-                Ok(None) => break,
-                Ok(Some(line)) => {
-                    let Some(event) = parse_ndjson(&line) else { continue };
-                    if event["type"] == "stream_event" || event["type"] == "assistant" {
-                        handle.mark("firstOutput");
-                    }
-                    // Claude joins messages queued during a turn into one prompt, one
-                    // per line, and replays that once; each steer it carries was read.
-                    if event["type"] == "user"
-                        && event["isReplay"] == true
-                        && let Some(text) = event.pointer("/message/content").and_then(Value::as_str)
-                    {
-                        let carries = |written: &str| {
-                            text == written
-                                || text.starts_with(&format!("{written}\n"))
-                                || text.ends_with(&format!("\n{written}"))
-                                || text.contains(&format!("\n{written}\n"))
-                        };
-                        let (read, unread): (Vec<_>, Vec<_>) = std::mem::take(&mut steering)
-                            .into_iter()
-                            .partition(|(written, _)| carries(written));
-                        steering = unread;
-                        for (_, original) in read {
-                            context
-                                .emissions
-                                .push(ProtocolEmission::UserInputAcknowledged { text: original });
+    let replied = loop {
+        let read = if let Some(event) = opening.take() {
+            Ok(Some(event))
+        } else {
+            tokio::select! {
+                control = control_rx.recv(), if control_open => {
+                    match control {
+                        Some(ProviderControl::Steer { text, images, response }) => {
+                            let written = claude_message(&text, &images);
+                            let result = process.write(&written).await;
+                            if result.is_ok() {
+                                steering.push((written, text));
+                            }
+                            let _ = response.send(result);
                         }
+                        Some(ProviderControl::Respond { response, .. }) => {
+                            let _ = response.send(Err("Claude has no pending provider requests".into()));
+                        }
+                        Some(ProviderControl::Interrupt) => {}
+                        None => control_open = false,
                     }
-                    if event["subtype"] == "background_tasks_changed" {
-                        background_tasks = event["tasks"].as_array().is_some_and(|tasks| !tasks.is_empty());
+                    continue;
+                }
+                read = process.stdout.next() => match read {
+                    Ok(Some(line)) => match parse_ndjson(&line) {
+                        Some(event) => Ok(Some(event)),
+                        None => continue,
+                    },
+                    ended => ended.map(|_| None),
+                },
+            }
+        };
+        match read {
+            Ok(None) => break false,
+            Ok(Some(event)) => {
+                if event["type"] == "stream_event" || event["type"] == "assistant" {
+                    handle.mark("firstOutput");
+                }
+                if let Some(id) = event["session_id"].as_str() {
+                    process.session_id = Some(id.to_owned());
+                }
+                // Claude joins messages queued during a turn into one prompt, one
+                // per line, and replays that once; each steer it carries was read.
+                if event["type"] == "user"
+                    && event["isReplay"] == true
+                    && let Some(text) = event.pointer("/message/content").and_then(Value::as_str)
+                {
+                    let carries = |written: &str| {
+                        text == written
+                            || text.starts_with(&format!("{written}\n"))
+                            || text.ends_with(&format!("\n{written}"))
+                            || text.contains(&format!("\n{written}\n"))
+                    };
+                    if prompt_unread.as_deref().is_some_and(carries) {
+                        prompt_unread = None;
                     }
-                    // Closing stdin ends Claude once its reply is done. A steer it
-                    // has not read yet keeps it open for one more turn.
-                    if event["type"] == "result" && (steering.is_empty() || handle.is_cancelled()) {
-                        stdin = None;
-                        handle.clear_control();
-                        outlives_turn = background_tasks && !handle.is_cancelled();
-                    }
-                    protocol.handle_event(context, &event);
-                    flush_emissions(context, emissions).await;
-                    if outlives_turn {
-                        break;
+                    let (read, unread): (Vec<_>, Vec<_>) = std::mem::take(&mut steering)
+                        .into_iter()
+                        .partition(|(written, _)| carries(written));
+                    steering = unread;
+                    for (_, original) in read {
+                        context
+                            .emissions
+                            .push(ProtocolEmission::UserInputAcknowledged { text: original });
                     }
                 }
-                Err(error) => {
-                    if !handle.is_cancelled() {
-                        emit_error(context, error.to_string());
-                    }
-                    let _ = child.start_kill();
-                    break;
+                // The turn ends at Claude's reply. A message it has not read yet
+                // keeps it going for one more.
+                let replied = event["type"] == "result"
+                    && ((prompt_unread.is_none() && steering.is_empty()) || handle.is_cancelled());
+                protocol.handle_event(context, &event);
+                flush_emissions(context, emissions).await;
+                if replied {
+                    break true;
                 }
-            },
+            }
+            Err(error) => {
+                if !handle.is_cancelled() {
+                    emit_error(context, error.to_string());
+                }
+                let _ = process.child.start_kill();
+                break false;
+            }
         }
-    }
+    };
     handle.clear_control();
-    drop(stdin);
-    if outlives_turn {
-        // Keep draining so Claude never blocks on a full pipe. The session
-        // kills it when the next turn starts or the pane closes.
-        let handle = handle.clone();
-        tokio::spawn(async move {
-            while let Ok(Some(_)) = stdout.next().await {}
-            let _ = child.wait().await;
-            handle.set_pid(None);
-        });
+    if replied {
+        handle.set_pid(None);
+        if handle.is_cancelled() {
+            // Stop ends the process, not just the turn.
+            live.take();
+        } else if let Some(process) = live {
+            process.bridge.release();
+        }
         return protocol.last_assistant_message;
     }
-    let exit = child.wait().await;
+    let mut process = live.take().expect("Claude process");
+    let exit = process.child.wait().await;
     handle.set_pid(None);
-    let stderr = stderr.await.unwrap_or_default().0.trim().to_string();
+    let stderr = (&mut process.stderr)
+        .await
+        .unwrap_or_default()
+        .0
+        .trim()
+        .to_string();
     if !exit.as_ref().is_ok_and(std::process::ExitStatus::success)
         && !stderr.is_empty()
         && !handle.is_cancelled()
@@ -736,20 +889,6 @@ pub(crate) fn claude_message(text: &str, images: &[PathBuf]) -> String {
     format!("{text}\n\nHere are the images at these paths:\n{paths}")
         .trim_start()
         .to_owned()
-}
-
-async fn write_claude_message(
-    stdin: Option<&mut tokio::process::ChildStdin>,
-    text: &str,
-) -> Result<(), String> {
-    let stdin = stdin.ok_or("Claude has finished this turn")?;
-    let mut line = json!({"type":"user","message":{"role":"user","content":text}}).to_string();
-    line.push('\n');
-    stdin
-        .write_all(line.as_bytes())
-        .await
-        .map_err(|error| error.to_string())?;
-    stdin.flush().await.map_err(|error| error.to_string())
 }
 
 pub(crate) const DIRECT_INTEGRATIONS: &str = "You are running inside Inferay through the installed provider harness. Inferay owns the conversation, project bindings, queue and approval cards. Use native Inferay tools for app-owned resources; ordinary coding needs no app tools. A proposal is pending user action, not a saved change. Use absolute Markdown file links for local outputs. Inferay uses local Git and the GitHub CLI directly. GitKraken tools are disabled in Inferay. Use the direct Linear MCP tools for Linear; discover the available tools before claiming access is missing. If a direct integration is unavailable, report that specific connection failure rather than asking the user to connect GitKraken.";
@@ -1909,6 +2048,7 @@ mod runner_tests {
             session_id: None,
             mcp_servers: None,
         };
+        let tracker = RuntimePidTracker::new(root.join("pids.json"));
         let make_run = || ProviderRun {
             binary: &binary,
             prompt: "fixture",
@@ -1916,7 +2056,7 @@ mod runner_tests {
             env: &env,
         };
         assert_eq!(
-            run_claude(make_run(), &handle, &mut context, &tx).await,
+            run_claude(make_run(), &handle, &tracker, &mut context, &tx, &mut None).await,
             "done"
         );
         assert!(handle.pid().is_none());
@@ -1927,12 +2067,18 @@ mod runner_tests {
             matches!(rx.try_recv().unwrap().0, ProtocolEmission::Chat(event) if event["result"] == "done")
         );
         std::fs::write(&binary, "#!/bin/sh\nprintf 'fixture failure' >&2\nexit 1\n").unwrap();
-        assert_eq!(run_claude(make_run(), &handle, &mut context, &tx).await, "");
+        assert_eq!(
+            run_claude(make_run(), &handle, &tracker, &mut context, &tx, &mut None).await,
+            ""
+        );
         assert!(
             matches!(rx.try_recv().unwrap().0, ProtocolEmission::System(error) if error == "fixture failure")
         );
         std::fs::remove_file(&binary).unwrap();
-        assert_eq!(run_claude(make_run(), &handle, &mut context, &tx).await, "");
+        assert_eq!(
+            run_claude(make_run(), &handle, &tracker, &mut context, &tx, &mut None).await,
+            ""
+        );
         assert!(matches!(
             rx.try_recv().unwrap().0,
             ProtocolEmission::System(_)

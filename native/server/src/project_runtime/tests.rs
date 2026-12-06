@@ -2618,9 +2618,11 @@ if Path('fail').exists():
     sys.exit(1)
 Path('normal-chat-write').write_text('written')
 print(json.dumps({'type':'result','result':'follow-up complete' if '--resume' in args else 'task complete','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
-# Messages written during the turn are replayed and answered until stdin closes.
+# Messages written during or after the turn are replayed and answered until stdin closes.
 for line in sys.stdin:
     text = json.loads(line)['message']['content']
+    with Path('followups.jsonl').open('a') as f:
+        f.write(json.dumps(text) + '\n')
     print(json.dumps({'type':'user','isReplay':True,'message':{'role':'user','content':text}}), flush=True)
     print(json.dumps({'type':'result','result':'follow-up complete','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
 "#).unwrap();
@@ -3187,13 +3189,22 @@ async fn resumed_chat_refreshes_custom_skill_catalog_without_inlining_bodies() {
     })
     .await;
     let log = std::fs::read_to_string(cwd.join("invocations.jsonl")).unwrap();
+    assert_eq!(
+        log.lines().count(),
+        1,
+        "the next message reuses the process"
+    );
     let first = log.lines().next().unwrap();
-    let last = log.lines().last().unwrap();
+    // Claude's system prompt is fixed at launch, so the refreshed catalog
+    // travels with the message written into the kept process.
+    let followups = std::fs::read_to_string(cwd.join("followups.jsonl")).unwrap();
+    let last = followups.lines().last().unwrap();
     assert!(first.contains("catalog-old"));
-    assert!(last.contains("--resume"));
+    assert!(last.contains("<inferay-turn-context>"));
     assert!(last.contains("catalog-new"));
     assert!(!last.contains("catalog-old"));
     assert!(!last.contains("NEW_PRIVATE_BODY"));
+    assert!(last.ends_with("Continue the ordinary task\""));
     assert!(!first.contains("OLD_PRIVATE_BODY"));
 }
 
@@ -3272,15 +3283,14 @@ async fn sending_while_a_stop_unwinds_runs_first_then_resumes_the_queue() {
                 .collect::<Vec<_>>()
         })
         .collect();
-    assert_eq!(
-        order,
-        [
-            vec!["First task"],
-            vec!["After stop"],
-            vec!["Queued one"],
-            vec!["Queued two"]
-        ]
-    );
+    // Stop ended the first process; the queue then runs in the one started
+    // for the message sent during the stop.
+    assert_eq!(order, [vec!["First task"], vec!["After stop"]]);
+    let followups = std::fs::read_to_string(cwd.join("followups.jsonl")).unwrap();
+    let followups: Vec<_> = followups.lines().collect();
+    assert_eq!(followups.len(), 2);
+    assert!(followups[0].contains("Queued one"));
+    assert!(followups[1].contains("Queued two"));
 }
 
 #[tokio::test]
@@ -3509,43 +3519,113 @@ while os.read(0, 65536):
     );
 }
 
-#[tokio::test]
-#[cfg(unix)]
-async fn claude_turns_end_at_their_reply_while_background_tasks_run() {
-    let profile = tempfile::tempdir().unwrap();
-    let (project, _) = chat_fixture(profile.path());
-    // Like Claude Code: after its reply it stays up while a background task
-    // it started runs, and only exits once that task is done.
-    std::fs::write(
-        profile.path().join(".local/bin/claude"),
-        r#"#!/usr/bin/python3
-import json, os, time
+/// Like Claude Code with stdin left open: it stays up after its reply, takes
+/// the next message as a new turn, and when the background task it started
+/// finishes it reports that in a turn of its own.
+const LIVE_CLAUDE: &str = r#"#!/usr/bin/python3
+import json, os, select, time
 from pathlib import Path
-first = b''
-while not first.endswith(b'\n'):
-    first += os.read(0, 1)
-prompt = json.loads(first)['message']['content']
-print(json.dumps({'type':'system','subtype':'init','session_id':'background-session'}), flush=True)
-if prompt == 'Watch it':
-    Path('watcher.pid').write_text(str(os.getpid()))
-    print(json.dumps({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'watch'}]}), flush=True)
-    print(json.dumps({'type':'result','result':'Watching','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
-    time.sleep(600)
-print(json.dumps({'type':'result','result':f'answered {prompt}','usage':{'input_tokens':10,'output_tokens':5}}), flush=True)
-"#,
-    )
-    .unwrap();
-    let runtime = runtime(profile.path());
-    let chat = chats(&runtime, profile.path());
-    let cwd = profile.path().join("projects").join(project);
-    let message = |text: &str| crate::chat_runtime::SendMessageInput {
-        pane_id: "background-tasks".into(),
+def emit(event):
+    print(json.dumps(event), flush=True)
+def result(text):
+    emit({'type':'result','result':text,'usage':{'input_tokens':10,'output_tokens':5}})
+with Path('invocations.jsonl').open('a') as f:
+    f.write('spawn\n')
+Path('claude.pid').write_text(str(os.getpid()))
+pending = b''
+watching = False
+while True:
+    if watching and Path('finish').exists():
+        watching = False
+        emit({'type':'system','subtype':'task_notification','task_id':'watch','status':'completed'})
+        emit({'type':'system','subtype':'background_tasks_changed','tasks':[]})
+        emit({'type':'system','subtype':'init','session_id':'live-session'})
+        result('The watch finished')
+    if not select.select([0], [], [], .02)[0]:
+        continue
+    chunk = os.read(0, 65536)
+    if not chunk:
+        break
+    pending += chunk
+    while b'\n' in pending:
+        line, pending = pending.split(b'\n', 1)
+        prompt = json.loads(line)['message']['content']
+        emit({'type':'system','subtype':'init','session_id':'live-session'})
+        emit({'type':'user','isReplay':True,'message':{'role':'user','content':prompt}})
+        if prompt == 'Watch it':
+            watching = True
+            emit({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'watch'}]})
+            result('Watching')
+        elif prompt == 'Quick job':
+            # The task finished during the reply, so Claude answers it at once.
+            result('Started the quick job')
+            emit({'type':'system','subtype':'task_notification','task_id':'quick','status':'completed'})
+            emit({'type':'system','subtype':'init','session_id':'live-session'})
+            result('The quick job finished')
+        else:
+            result('answered ' + prompt.split('\n')[-1])
+"#;
+
+async fn live_claude_chat(
+    profile: &Path,
+    pane: &str,
+) -> (
+    Arc<crate::chat_runtime::ChatRuntime>,
+    PathBuf,
+    impl Fn(&str) -> crate::chat_runtime::SendMessageInput,
+) {
+    let (project, _) = chat_fixture(profile);
+    std::fs::write(profile.join(".local/bin/claude"), LIVE_CLAUDE).unwrap();
+    let runtime = runtime(profile);
+    let chat = chats(&runtime, profile);
+    let cwd = profile.join("projects").join(project);
+    let (pane, dir) = (pane.to_owned(), cwd.clone());
+    let message = move |text: &str| crate::chat_runtime::SendMessageInput {
+        pane_id: pane.clone(),
         agent_kind: "claude".into(),
         text: text.into(),
         client_message_id: Some(text.into()),
-        cwd: cwd.clone(),
+        cwd: dir.clone(),
         cwd_provided: true,
         ..Default::default()
+    };
+    (chat, cwd, message)
+}
+
+fn process_alive(cwd: &Path) -> bool {
+    let pid = std::fs::read_to_string(cwd.join("claude.pid")).unwrap();
+    std::process::Command::new("kill")
+        .args(["-0", pid.trim()])
+        .stderr(std::process::Stdio::null())
+        .status()
+        .unwrap()
+        .success()
+}
+
+async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        while !condition().await {
+            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting until {what}"));
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn claude_stays_up_between_turns_and_reports_its_background_work_as_a_turn() {
+    let profile = tempfile::tempdir().unwrap();
+    let (chat, cwd, message) = live_claude_chat(profile.path(), "live-claude").await;
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    let transcript = async || {
+        persistence
+            .read_transcript("live-claude")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|m| (m.role, m.content))
+            .collect::<Vec<_>>()
     };
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
@@ -3553,33 +3633,153 @@ print(json.dumps({'type':'result','result':f'answered {prompt}','usage':{'input_
     )
     .await
     .expect("the turn ends at Claude's reply, not when its background task does");
-    let watcher = std::fs::read_to_string(cwd.join("watcher.pid")).unwrap();
-    let alive = || {
-        std::process::Command::new("kill")
-            .args(["-0", watcher.trim()])
-            .status()
-            .unwrap()
-            .success()
-    };
-    assert!(alive(), "the background task keeps running after the turn");
+    assert!(process_alive(&cwd), "Claude stays up after its reply");
+
+    std::fs::write(cwd.join("finish"), "").unwrap();
+    wait_until("Claude's own turn reaches the transcript", async || {
+        transcript()
+            .await
+            .contains(&("assistant".into(), "The watch finished".into()))
+    })
+    .await;
+
     tokio::time::timeout(
         std::time::Duration::from_secs(10),
         chat.send_message(message("Next")),
     )
     .await
     .unwrap();
-    tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while alive() {
-            tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    let transcript = transcript().await;
+    let position = |content: &str| {
+        transcript
+            .iter()
+            .position(|(_, text)| text == content)
+            .unwrap_or_else(|| panic!("{content} missing from {transcript:#?}"))
+    };
+    assert!(position("Watching") < position("The watch finished"));
+    assert!(position("The watch finished") < position("Next"));
+    assert!(position("Next") < position("answered Next"));
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("invocations.jsonl")).unwrap(),
+        "spawn\n",
+        "the next message goes to the running process"
+    );
+
+    chat.stop_generation("live-claude").await;
+    wait_until("Stop ends the kept process", async || !process_alive(&cwd)).await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn claude_turn_started_while_the_last_one_wraps_up_still_reaches_the_transcript() {
+    let profile = tempfile::tempdir().unwrap();
+    let (chat, _, message) = live_claude_chat(profile.path(), "quick-claude").await;
+    chat.send_message(message("Quick job")).await;
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    wait_until("Claude's own turn reaches the transcript", async || {
+        persistence
+            .read_transcript("quick-claude")
+            .await
+            .unwrap()
+            .iter()
+            .any(|m| m.role == "assistant" && m.content == "The quick job finished")
+    })
+    .await;
+}
+
+#[tokio::test]
+#[ignore = "launches a real provider and consumes account usage"]
+async fn real_claude_reports_background_work_in_its_own_turn() {
+    let profile = tempfile::tempdir().unwrap();
+    let (project, _) = chat_fixture(profile.path());
+    std::fs::remove_file(profile.path().join(".local/bin/claude")).unwrap();
+    let runtime = runtime(profile.path());
+    let chat = chats(&runtime, profile.path());
+    let cwd = profile.path().join("projects").join(project);
+    let message = |text: &str| crate::chat_runtime::SendMessageInput {
+        pane_id: "real-live-claude".into(),
+        agent_kind: "claude".into(),
+        model: Some("claude-haiku-5-5".into()),
+        mcp_servers: Some(Vec::new()),
+        text: text.into(),
+        client_message_id: Some(text.into()),
+        cwd: cwd.clone(),
+        cwd_provided: true,
+        ..Default::default()
+    };
+    chat.send_message(message("Use the Bash tool with run_in_background set to true to run: sleep 5 && echo marker-done . Then reply with only the word started. Do not wait for it or check on it.")).await;
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    let replies = async || {
+        persistence
+            .read_transcript("real-live-claude")
+            .await
+            .unwrap()
+            .into_iter()
+            .filter(|m| m.role == "assistant" && !m.content.trim().is_empty())
+            .map(|m| m.content)
+            .collect::<Vec<_>>()
+    };
+    let first = replies().await.len();
+    tokio::time::timeout(Duration::from_secs(90), async {
+        while replies().await.len() <= first {
+            tokio::time::sleep(Duration::from_millis(200)).await;
         }
     })
     .await
-    .expect("the next turn ends the previous process before resuming its session");
-    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
-    let transcript = persistence
-        .read_transcript("background-tasks")
-        .await
-        .unwrap();
-    assert!(transcript.iter().any(|m| m.content == "Watching"));
-    assert!(transcript.iter().any(|m| m.content == "answered Next"));
+    .expect("Claude reports the finished background command in a turn of its own");
+    // Sent while Claude's own turn may still run, so it can steer that turn.
+    chat.send_message(message("Reply with only: second-answer"))
+        .await;
+    tokio::time::timeout(Duration::from_secs(60), async {
+        while !replies()
+            .await
+            .iter()
+            .any(|reply| reply.contains("second-answer"))
+        {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    })
+    .await
+    .expect("the next message is answered");
+    println!("{:#?}", replies().await);
+    chat.stop_generation("real-live-claude").await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn closing_a_chat_ends_its_kept_claude_process() {
+    let profile = tempfile::tempdir().unwrap();
+    let (chat, cwd, message) = live_claude_chat(profile.path(), "closed-claude").await;
+    chat.send_message(message("Watch it")).await;
+    assert!(process_alive(&cwd));
+    chat.destroy_session("closed-claude").await.unwrap();
+    wait_until("closing the pane ends the process", async || {
+        !process_alive(&cwd)
+    })
+    .await;
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn changed_settings_replace_the_kept_claude_process() {
+    let profile = tempfile::tempdir().unwrap();
+    let (chat, cwd, message) = live_claude_chat(profile.path(), "switched-claude").await;
+    chat.send_message(message("Watch it")).await;
+    let first = std::fs::read_to_string(cwd.join("claude.pid")).unwrap();
+    let mut switched = message("On another model");
+    switched.model = Some("claude-haiku-5-5".into());
+    chat.send_message(switched).await;
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("invocations.jsonl")).unwrap(),
+        "spawn\nspawn\n"
+    );
+    assert!(
+        !std::process::Command::new("kill")
+            .args(["-0", first.trim()])
+            .stderr(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success(),
+        "the process for the old settings ended"
+    );
 }

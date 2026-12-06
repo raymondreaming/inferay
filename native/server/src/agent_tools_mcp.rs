@@ -9,7 +9,7 @@ use axum::{
 use inferay_core::agent_protocol::ProtocolEmission;
 use serde_json::{Value, json};
 use std::sync::{
-    Arc,
+    Arc, Mutex,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -17,14 +17,22 @@ use std::sync::{
 struct Tools {
     token: String,
     active: Arc<AtomicBool>,
-    handle: AgentProcessHandle,
-    emissions: crate::agent_runner::ProtocolSender,
+    turn: Arc<Mutex<Turn>>,
 }
+
+/// The turn a call belongs to. A kept Claude process calls the same bridge
+/// from every turn it runs; between turns there is nowhere to send cards, and
+/// holding the sender would keep the finished turn open.
+type Turn = (
+    AgentProcessHandle,
+    Option<crate::agent_runner::ProtocolSender>,
+);
 
 pub(crate) struct ToolBridge {
     pub config: tempfile::NamedTempFile,
     task: tokio::task::JoinHandle<()>,
     active: Arc<AtomicBool>,
+    turn: Arc<Mutex<Turn>>,
 }
 impl Drop for ToolBridge {
     fn drop(&mut self) {
@@ -49,14 +57,14 @@ impl ToolBridge {
             .map_err(|e| e.to_string())?;
         serde_json::to_writer(&config, &json!({"mcpServers":{"inferay":{"type":"http","url":format!("http://{address}/mcp"),"headers":{"Authorization":format!("Bearer {token}")}}}})).map_err(|e|e.to_string())?;
         let active = Arc::new(AtomicBool::new(true));
+        let turn = Arc::new(Mutex::new((handle, Some(emissions))));
         let app = Router::new()
             .route("/mcp", post(call))
             .layer(DefaultBodyLimit::max(52_000_000))
             .with_state(Tools {
                 token,
                 active: active.clone(),
-                handle,
-                emissions,
+                turn: turn.clone(),
             });
         let task = tokio::spawn(async move {
             let _ = axum::serve(listener, app).await;
@@ -65,7 +73,20 @@ impl ToolBridge {
             config,
             task,
             active,
+            turn,
         })
+    }
+
+    pub fn serve(
+        &self,
+        handle: AgentProcessHandle,
+        emissions: crate::agent_runner::ProtocolSender,
+    ) {
+        *self.turn.lock().expect("tool bridge turn") = (handle, Some(emissions));
+    }
+
+    pub fn release(&self) {
+        self.turn.lock().expect("tool bridge turn").1 = None;
     }
 }
 
@@ -80,7 +101,8 @@ async fn call(
     {
         return StatusCode::FORBIDDEN.into_response();
     }
-    if !tools.active.load(Ordering::Acquire) || tools.handle.is_cancelled() {
+    let (handle, emissions) = tools.turn.lock().expect("tool bridge turn").clone();
+    if !tools.active.load(Ordering::Acquire) || handle.is_cancelled() {
         return StatusCode::GONE.into_response();
     }
     let id = request.get("id").cloned();
@@ -102,7 +124,7 @@ async fn call(
         }
         "ping" => json!({}),
         "tools/list" => {
-            let mut definitions = tools.handle.tool_definitions();
+            let mut definitions = handle.tool_definitions();
             for tool in definitions.as_array_mut().into_iter().flatten() {
                 tool.as_object_mut().unwrap().remove("type");
             }
@@ -110,15 +132,15 @@ async fn call(
         }
         "tools/call" => {
             let name = request["params"]["name"].as_str().unwrap_or("");
-            match tools
-                .handle
+            match handle
                 .call_tool(name, request["params"]["arguments"].clone())
                 .await
             {
                 Ok((output, card)) => {
-                    if let Some(card) = card {
-                        let _ = tools
-                            .emissions
+                    if let Some(card) = card
+                        && let Some(emissions) = emissions
+                    {
+                        let _ = emissions
                             .send(ProtocolEmission::System(card.to_string()))
                             .await;
                     }

@@ -706,8 +706,10 @@ print(json.dumps({'type':'result','result':'finished'}),flush=True)
                     env: &env,
                 },
                 &runner_handle,
+                &RuntimePidTracker::new(root.path().join("pids.json")),
                 &mut context,
                 &sender,
+                &mut None,
             )
             .await
         },
