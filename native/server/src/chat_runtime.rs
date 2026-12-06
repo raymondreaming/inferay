@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     agent_command::AgentCommandResolver,
     agent_context_store::AgentContextStore,
-    agent_runner::{AgentProcessHandle, RuntimePidTracker},
+    agent_runner::{AgentProcessHandle, LiveClaude, RuntimePidTracker},
     chat_persistence::{ChatPersistence, QueuedExecution, QueuedMessageInfo},
     checkpoint::CheckpointService,
     encode_chat_event,
@@ -151,9 +151,9 @@ struct ChatSession {
     session_id: Option<String>,
     clients: HashMap<ClientId, broadcast::Sender<axum::extract::ws::Utf8Bytes>>,
     current_handle: Option<AgentProcessHandle>,
-    /// The last turn's handle. Its Claude process lives on only while
-    /// background tasks it started still run.
-    finished_handle: Option<AgentProcessHandle>,
+    /// The Claude process kept between turns. Dropping it ends the process
+    /// and the background tasks, monitors and wakeups it holds.
+    claude: Option<IdleClaude>,
     turn_active: bool,
     run_status: ChatRunStatus,
     summary_started: bool,
@@ -170,6 +170,21 @@ struct ChatSession {
     pending_steers: Vec<PendingSteer>,
     automation: Option<automation::AutomationRun>,
     turn_failed: bool,
+}
+
+/// A Claude process between turns, watched for turns it starts itself.
+/// Dropping it drops the reclaim sender, which ends the process.
+struct IdleClaude {
+    reclaim: tokio::sync::oneshot::Sender<()>,
+    watcher: tokio::task::JoinHandle<Option<LiveClaude>>,
+}
+
+impl IdleClaude {
+    /// The process for the next turn, or `None` once it has ended.
+    async fn reclaim(self) -> Option<LiveClaude> {
+        let _ = self.reclaim.send(());
+        self.watcher.await.ok().flatten()
+    }
 }
 
 impl ChatSession {
@@ -646,22 +661,91 @@ impl ChatRuntime {
                 session.lock().await.turn_active = false;
                 break;
             }
-            // A stop ends the pipeline, not just the turn it interrupted.
-            // Queued messages stay queued for the user to send deliberately;
-            // draining them here is indistinguishable from ignoring the stop.
-            // Sending during the stop is that deliberate resume.
-            {
-                let mut state = session.lock().await;
-                if state.cancelled && !std::mem::take(&mut state.resume_after_stop) {
-                    state.turn_active = false;
-                    break;
-                }
-            }
-            let Some(next) = self.next_queued_message(&session).await else {
+            let Some(next) = self.next_after_turn(&session).await else {
                 break;
             };
             input = next;
         }
+    }
+
+    /// The queued message to run after a turn. A stop ends the pipeline, not
+    /// just the turn it interrupted. Queued messages stay queued for the user
+    /// to send deliberately; draining them here is indistinguishable from
+    /// ignoring the stop. Sending during the stop is that deliberate resume.
+    async fn next_after_turn(&self, session: &Arc<Mutex<ChatSession>>) -> Option<SendMessageInput> {
+        {
+            let mut state = session.lock().await;
+            if state.cancelled && !std::mem::take(&mut state.resume_after_stop) {
+                state.turn_active = false;
+                return None;
+            }
+        }
+        self.next_queued_message(session).await
+    }
+
+    /// Keep Claude between turns, as its terminal session does, and watch it
+    /// for turns it starts itself.
+    fn keep_claude(&self, session: &Arc<Mutex<ChatSession>>, mut live: LiveClaude) -> IdleClaude {
+        let (reclaim, mut reclaimed) = tokio::sync::oneshot::channel();
+        let runtime = self.clone();
+        let session = session.clone();
+        let watcher = tokio::spawn(async move {
+            let asked = tokio::select! {
+                asked = &mut reclaimed => Some(asked.is_ok()),
+                alive = live.next_turn() => (!alive).then_some(false),
+            };
+            if let Some(keep) = asked {
+                return keep.then_some(live);
+            }
+            // Claude started a turn itself. It becomes a turn of the chat once
+            // the one wrapping up has finished, unless the next turn takes the
+            // process first and reads this turn as part of its own.
+            loop {
+                {
+                    let mut state = session.lock().await;
+                    if !state.turn_active && state.claude.is_some() {
+                        state.turn_active = true;
+                        state.turn_failed = false;
+                        state.cancelled = false;
+                        state.claude = None;
+                        break;
+                    }
+                }
+                if let Ok(asked) =
+                    tokio::time::timeout(Duration::from_millis(50), &mut reclaimed).await
+                {
+                    return asked.is_ok().then_some(live);
+                }
+            }
+            runtime.run_provider_turn(session, live).await;
+            None
+        });
+        IdleClaude { reclaim, watcher }
+    }
+
+    /// Claude started a turn on its own: a background task finished, a
+    /// monitor fired or a wakeup came due. It runs as a turn of this chat,
+    /// then the queue drains. Boxed because it reaches `run_once`, which
+    /// keeps Claude again.
+    fn run_provider_turn(
+        &self,
+        session: Arc<Mutex<ChatSession>>,
+        live: LiveClaude,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
+        let runtime = self.clone();
+        Box::pin(async move {
+            let pane = session.lock().await.pane_id.clone();
+            runtime
+                .emit(&session, status_message(&pane, "thinking", true))
+                .await;
+            runtime
+                .run_once(&session, String::new(), Vec::new(), None, None, Some(live))
+                .await;
+            runtime.finalize_run(&session, None).await;
+            if let Some(next) = runtime.next_after_turn(&session).await {
+                runtime.send_admitted_message(next).await;
+            }
+        })
     }
 
     pub async fn respond_to_request(
@@ -692,6 +776,8 @@ impl ChatRuntime {
             state.cancelled = true;
             state.resume_after_stop = false;
             state.goal = None;
+            // Stop ends a kept Claude process and the tasks it runs.
+            state.claude = None;
             // Borrowed, not taken: the run clears it when it actually ends, so
             // a second stop still reaches a turn the first one failed to end.
             (state.agent_kind.clone(), state.current_handle.clone())
@@ -735,10 +821,8 @@ impl ChatRuntime {
             state.goal = None;
             state.turn_active = false;
             state.clients.clear();
-            for handle in [state.current_handle.take(), state.finished_handle.take()]
-                .into_iter()
-                .flatten()
-            {
+            state.claude = None;
+            if let Some(handle) = state.current_handle.take() {
                 handle.kill();
             }
         }
@@ -1173,7 +1257,7 @@ impl ChatRuntime {
                 .into_iter()
                 .collect(),
             current_handle: None,
-            finished_handle: None,
+            claude: None,
             turn_active: false,
             run_status: ChatRunStatus::default(),
             summary_started: false,
@@ -1219,7 +1303,14 @@ impl ChatRuntime {
             .as_ref()
             .is_some_and(|goal| goal.status == GoalStatus::Active);
         let mut result = self
-            .run_once(session, prompt, images, checkpoint_id, turn_instructions)
+            .run_once(
+                session,
+                prompt,
+                images,
+                checkpoint_id,
+                turn_instructions,
+                None,
+            )
             .await;
         let last_is_tool = session
             .lock()
@@ -1238,6 +1329,7 @@ impl ChatRuntime {
                     Vec::new(),
                     checkpoint_id,
                     turn_instructions,
+                    None,
                 )
                 .await;
         }
@@ -1264,7 +1356,14 @@ impl ChatRuntime {
             };
             let Some(next) = next else { break };
             result = self
-                .run_once(session, next, Vec::new(), checkpoint_id, turn_instructions)
+                .run_once(
+                    session,
+                    next,
+                    Vec::new(),
+                    checkpoint_id,
+                    turn_instructions,
+                    None,
+                )
                 .await;
         }
         let message = {
@@ -1310,6 +1409,7 @@ impl ChatRuntime {
         images: Vec<PathBuf>,
         checkpoint_id: Option<&str>,
         turn_instructions: Option<&str>,
+        kept: Option<LiveClaude>,
     ) -> String {
         // Automation runs share the bounded project capacity. Chats the user
         // starts run at once; waiting for a slot left them silently stalled.
@@ -1330,7 +1430,7 @@ impl ChatRuntime {
         } else {
             None
         };
-        let (agent_kind, invocation, handle, mut diagnostics, pane_id) = {
+        let (agent_kind, invocation, handle, mut diagnostics, pane_id, idle) = {
             let mut state = session.lock().await;
             if state.cancelled {
                 return String::new();
@@ -1376,11 +1476,6 @@ impl ChatRuntime {
             if let Some(run) = &state.automation {
                 handle = handle.with_tools(run.tools.clone());
             }
-            // A new turn resumes the session, so the last one's process must not
-            // keep writing to it.
-            if let Some(finished) = state.finished_handle.take() {
-                finished.kill();
-            }
             state.current_handle = Some(handle.clone());
             let project_context = project.map(|(id,instructions,dir)|format!("<inferay-project>Project ID: {id}\nManaged files: {}\n{instructions}\nUse inferay_projects to discover and prepare resources, files, and automations. Put newly created tools and plugin files in this managed directory unless the user specifies another location. Never edit the database directly. An automation is a scheduled or manually triggered task with execution settings; a skill is reusable instructions. For automation requests, first call inferay_projects help for the current file format and supported commands. Do not also create a skill unless explicitly requested. Definition writes and execution approval require a user action. Never claim saved or enabled before a successful result.</inferay-project>",dir.display()));
             let developer_instructions = [
@@ -1418,7 +1513,14 @@ impl ChatRuntime {
                 handle,
                 diagnostics,
                 state.pane_id.clone(),
+                state.claude.take(),
             )
+        };
+        // The kept Claude process takes this turn; any other provider ends it.
+        let mut live = match (kept, idle) {
+            (Some(live), _) => Some(live),
+            (None, Some(idle)) if agent_kind == "claude" => idle.reclaim().await,
+            _ => None,
         };
         let measured_handle = handle.clone();
         if let Err(error) = self
@@ -1440,7 +1542,13 @@ impl ChatRuntime {
                 let mut protocol = AgentProtocolContext::new(invocation.cwd.clone());
                 protocol.reference_paths = invocation.reference_paths.clone();
                 protocol.session_id = invocation.session_id.clone();
-                crate::agent_runner::run_agent(
+                if live
+                    .as_ref()
+                    .is_some_and(|live| !live.serves(&binary, &invocation))
+                {
+                    live = None;
+                }
+                let executed = crate::agent_runner::run_agent(
                     crate::agent_runner::ProviderRun {
                         binary: &binary,
                         prompt: &prompt,
@@ -1452,16 +1560,27 @@ impl ChatRuntime {
                     &self.pid_tracker,
                     &mut protocol,
                     &emission_tx,
+                    &mut live,
                 )
-                .await
+                .await;
+                (executed, live)
             },
             |emission| self.apply_emission(session, emission, checkpoint_id),
         )
         .await;
+        let (executed, live) = executed;
         {
             let mut state = session.lock().await;
-            state.finished_handle = state.current_handle.take();
+            state.current_handle = None;
             state.turn_failed |= executed.trim().is_empty();
+            // Automation chats are created per run, so keeping their process
+            // would leave one running for every run.
+            if let Some(live) = live
+                && !state.cancelled
+                && state.automation.is_none()
+            {
+                state.claude = Some(self.keep_claude(session, live));
+            }
         }
         diagnostics["providerTiming"] = measured_handle.diagnostics();
         if let Err(error) = self

@@ -374,10 +374,10 @@ fn catalog() -> &'static AgentCatalog {
                 ("vim", "Toggle vim mode"),
             ]),
             models: models(&[
-                ("claude-fable-5-2", "Fable 5.2", "Hardest tasks", None),
+                ("claude-fable-5-2", "Fable 5.2", "★ Most capable", None),
                 ("claude-fable-5-1", "Fable 5.1", "Previous Fable", None),
                 ("claude-fable-5", "Fable 5", "Older Fable", None),
-                ("claude-opus-5-5", "Opus 5.5", "★ Most capable", None),
+                ("claude-opus-5-5", "Opus 5.5", "Faster, lighter", None),
                 ("claude-opus-5", "Opus 5", "Previous Opus", None),
                 ("claude-opus-4-8", "Opus 4.8", "Older Opus", None),
                 ("claude-opus-4-7", "Opus 4.7", "Older Opus", None),
@@ -388,7 +388,7 @@ fn catalog() -> &'static AgentCatalog {
                 ("claude-haiku-5-5", "Haiku 5.5", "Fastest", None),
                 ("claude-haiku-4-5", "Haiku 4.5", "Previous Haiku", None),
             ]),
-            default_model: "claude-opus-5-5".into(),
+            default_model: "claude-fable-5-2".into(),
             reasoning_levels: vec![],
         },
         codex: AgentDefinition {
