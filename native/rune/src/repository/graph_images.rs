@@ -8,7 +8,12 @@ pub(super) struct GraphImage {
 }
 
 pub(super) fn rasterize_svg(bytes: &[u8], scale: f32) -> Option<Pixels> {
-    let tree = usvg::Tree::from_data(bytes, &usvg::Options::default()).ok()?;
+    let tree = usvg::Tree::from_data(
+        bytes,
+        &usvg::Options::default(),
+        &usvg::Resolvers::default(),
+    )
+    .ok()?;
     let size = tree.size();
     let width = (size.width() * scale).ceil().max(1.) as u32;
     let height = (size.height() * scale).ceil().max(1.) as u32;

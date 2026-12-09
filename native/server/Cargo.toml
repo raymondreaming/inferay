@@ -8,31 +8,31 @@ description = "Rust HTTP and WebSocket server for Inferay"
 [dependencies]
 wait-timeout = "0.2"
 libc = "0.2"
-sha2 = "0.10"
-base64 = "0.22.1"
+sha2 = "0.11"
+base64 = "0.23.1"
 ts-rs = { version = "12.0.1", features = ["serde-json-impl"] }
 inferay-presentation = { path = "../presentation" }
 axum = { version = "0.8.9", features = ["multipart", "ws"] }
-futures-util = "0.3.32"
+futures-util = "0.3.34"
 inferay-core = { path = "../core" }
 inferay-native-diff = { path = "../diff-engine" }
 percent-encoding = "2.3.2"
-reqwest = { version = "0.13.4", default-features = false, features = ["rustls"] }
-regex = "1.12.2"
-rusqlite = { version = "0.40.2", features = ["bundled", "backup", "hooks"] }
+reqwest = { version = "0.13.5", default-features = false, features = ["rustls"] }
+regex = "1.13.2"
+rusqlite = { version = "0.43.0", features = ["bundled", "backup", "hooks"] }
 schemars = "1.2"
 serde = { version = "1.0", features = ["derive", "rc"] }
 serde_json = { version = "1.0", features = ["raw_value"] }
-tokio = { version = "1.49.0", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-tokio-tungstenite = "0.29.0"
-url = "2.5.8"
-uuid = { version = "1.21.0", features = ["v4", "v5"] }
-walkdir = "2.5.0"
+tokio = { version = "1.54.1", features = ["fs", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-tungstenite = "0.30.0"
+url = "2.5.9"
+uuid = { version = "1.29.3", features = ["v4", "v5"] }
+walkdir = "3.0.0"
 syntect = { version = "5.3.0", default-features = false, features = ["default-onig"] }
 tempfile = "3.27.0"
 
 image = { version = "0.25.10", default-features = false, features = ["png", "jpeg", "webp", "gif", "bmp", "ico"] }
-dom_query = { version = "0.28.0", default-features = false }
+dom_query = { version = "0.30.0", default-features = false }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 security-framework = "3.7"

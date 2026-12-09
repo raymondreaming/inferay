@@ -61,7 +61,7 @@ fn open(root: &Path, id: DatabaseId) -> Result<Connection> {
     if path.canonicalize()?.parent() != Some(root.canonicalize()?.as_path()) {
         return Err("Database must belong to the active profile".into());
     }
-    let db = Connection::open_with_flags(
+    let mut db = Connection::open_with_flags(
         path,
         OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
     )?;

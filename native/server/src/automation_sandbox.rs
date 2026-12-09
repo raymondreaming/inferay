@@ -315,7 +315,7 @@ fn git_metadata_aliases(
     directories: &BTreeSet<std::path::PathBuf>,
     writable_roots: &[std::path::PathBuf],
 ) -> Result<BTreeSet<std::path::PathBuf>, String> {
-    use std::os::unix::fs::MetadataExt;
+    use walkdir::os::unix::MetadataExt;
     let mut aliases = BTreeSet::new();
     let mut linked = BTreeSet::new();
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);

@@ -45,7 +45,7 @@
 	"schemas": [
 		{
 			"database": "projects",
-			"sqliteVersion": "3.53.2",
+			"sqliteVersion": "3.54.1",
 			"userVersion": 3,
 			"journalMode": "wal",
 			"objects": [
@@ -2833,7 +2833,7 @@
 		},
 		{
 			"database": "memory",
-			"sqliteVersion": "3.53.2",
+			"sqliteVersion": "3.54.1",
 			"userVersion": 0,
 			"journalMode": "wal",
 			"objects": [
@@ -3629,7 +3629,7 @@
 		},
 		{
 			"database": "chat",
-			"sqliteVersion": "3.53.2",
+			"sqliteVersion": "3.54.1",
 			"userVersion": 0,
 			"journalMode": "wal",
 			"objects": [
@@ -4034,7 +4034,7 @@
 		},
 		{
 			"database": "skills",
-			"sqliteVersion": "3.53.2",
+			"sqliteVersion": "3.54.1",
 			"userVersion": 0,
 			"journalMode": "wal",
 			"objects": [
@@ -4192,7 +4192,7 @@
 		},
 		{
 			"database": "client-storage",
-			"sqliteVersion": "3.53.2",
+			"sqliteVersion": "3.54.1",
 			"userVersion": 1,
 			"journalMode": "wal",
 			"objects": [
