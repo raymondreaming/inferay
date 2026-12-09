@@ -8,7 +8,10 @@ pub(crate) fn now() -> i64 {
     crate::unix_millis() as i64
 }
 pub(crate) fn hash(bytes: &[u8]) -> String {
-    format!("{:x}", Sha256::digest(bytes))
+    Sha256::digest(bytes)
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
 }
 
 pub(crate) fn database_version(db: &Connection) -> Result<i64> {

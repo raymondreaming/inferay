@@ -341,7 +341,10 @@ fn write_checksums(paths: &Paths, files: &[&Path]) -> Result<(), String> {
     let mut lines = Vec::new();
     for path in files {
         let bytes = fs::read(path).map_err(|error| error.to_string())?;
-        let digest = format!("{:x}", Sha256::digest(bytes));
+        let digest = Sha256::digest(bytes)
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>();
         let basename = path
             .file_name()
             .ok_or_else(|| format!("invalid artifact path: {}", path.display()))?

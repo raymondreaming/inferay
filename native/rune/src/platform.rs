@@ -1,6 +1,5 @@
 #[cfg(target_os = "macos")]
 pub fn install_window_material(window: &rune::WindowHandle) {
-    use objc2::msg_send_id;
     use objc2::rc::Retained;
     use objc2_app_kit::{
         NSAppearance, NSAppearanceCustomization, NSAppearanceNameDarkAqua,
@@ -31,17 +30,17 @@ pub fn install_window_material(window: &rune::WindowHandle) {
                 return;
             };
             let effect: Retained<NSVisualEffectView> =
-                msg_send_id![marker.alloc::<NSVisualEffectView>(), initWithFrame: frame.bounds()];
+                NSVisualEffectView::initWithFrame(marker.alloc(), frame.bounds());
             effect.setMaterial(NSVisualEffectMaterial::UnderWindowBackground);
             effect.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
             effect.setState(NSVisualEffectState::Active);
             effect.setAutoresizingMask(
-                NSAutoresizingMaskOptions::NSViewWidthSizable
-                    | NSAutoresizingMaskOptions::NSViewHeightSizable,
+                NSAutoresizingMaskOptions::ViewWidthSizable
+                    | NSAutoresizingMaskOptions::ViewHeightSizable,
             );
             frame.addSubview_positioned_relativeTo(
                 &effect,
-                NSWindowOrderingMode::NSWindowBelow,
+                NSWindowOrderingMode::Below,
                 Some(&content),
             );
         }
@@ -70,37 +69,35 @@ pub fn prompt_for_paths(
     let Some(marker) = MainThreadMarker::new() else {
         return;
     };
-    unsafe {
-        let panel = NSOpenPanel::openPanel(marker);
-        panel.setCanChooseDirectories(options.directories);
-        panel.setCanChooseFiles(options.files);
-        panel.setAllowsMultipleSelection(options.multiple);
-        panel.setCanCreateDirectories(true);
-        panel.setResolvesAliases(false);
-        if let Some(prompt) = options.prompt {
-            panel.setPrompt(Some(&NSString::from_str(prompt)));
-        }
-        let done = std::cell::Cell::new(Some(done));
-        let chosen = panel.clone();
-        let handler = block2::RcBlock::new(move |response: NSModalResponse| {
-            let Some(done) = done.take() else {
-                return;
-            };
-            let paths = (response == NSModalResponseOK).then(|| {
-                chosen
-                    .URLs()
-                    .iter()
-                    .filter(|url| url.isFileURL())
-                    .filter_map(|url| {
-                        url.path()
-                            .map(|path| std::path::PathBuf::from(path.to_string()))
-                    })
-                    .collect::<Vec<_>>()
-            });
-            crate::task::update(move |s, tx| done(s, paths, tx));
-        });
-        panel.beginWithCompletionHandler(&handler);
+    let panel = NSOpenPanel::openPanel(marker);
+    panel.setCanChooseDirectories(options.directories);
+    panel.setCanChooseFiles(options.files);
+    panel.setAllowsMultipleSelection(options.multiple);
+    panel.setCanCreateDirectories(true);
+    panel.setResolvesAliases(false);
+    if let Some(prompt) = options.prompt {
+        panel.setPrompt(Some(&NSString::from_str(prompt)));
     }
+    let done = std::cell::Cell::new(Some(done));
+    let chosen = panel.clone();
+    let handler = block2::RcBlock::new(move |response: NSModalResponse| {
+        let Some(done) = done.take() else {
+            return;
+        };
+        let paths = (response == NSModalResponseOK).then(|| {
+            chosen
+                .URLs()
+                .iter()
+                .filter(|url| url.isFileURL())
+                .filter_map(|url| {
+                    url.path()
+                        .map(|path| std::path::PathBuf::from(path.to_string()))
+                })
+                .collect::<Vec<_>>()
+        });
+        crate::task::update(move |s, tx| done(s, paths, tx));
+    });
+    panel.beginWithCompletionHandler(&handler);
 }
 
 #[cfg(not(target_os = "macos"))]

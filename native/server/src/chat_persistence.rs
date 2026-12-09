@@ -2,7 +2,6 @@ use inferay_core::chat_protocol::ChatTranscriptMessage;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use std::{
     any::Any,
     path::{Path, PathBuf},
@@ -363,10 +362,8 @@ impl ChatPersistence {
         }
         let id = id.to_owned();
         let owner = owner.to_owned();
-        let body = format!(
-            "{:x}",
-            Sha256::digest(serde_json::to_vec(&body).map_err(|e| e.to_string())?)
-        );
+        let body =
+            crate::project_store::hash(&serde_json::to_vec(&body).map_err(|e| e.to_string())?);
         self.transaction(pane, move |connection, pane| {
             let previous: Option<String> = connection
                 .query_row(

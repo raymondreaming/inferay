@@ -506,7 +506,11 @@ fn existing_profile_migrates_and_rebuilds_in_disposable_copy() {
         "Use the legacy migration fixtures for older databases"
     );
     source_db
-        .backup("main", profile.path().join("projects.sqlite3"), None)
+        .backup(
+            "main",
+            profile.path().join("projects.sqlite3"),
+            None::<fn(_)>,
+        )
         .unwrap();
     drop(source_db);
     let mut bytes = 0_u64;

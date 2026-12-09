@@ -1,11 +1,11 @@
 use crate::release::{bundle_version, read_package_version};
 use sha2::{Digest, Sha256};
 use std::ffi::OsStr;
-use std::fs::{self, File};
-use std::os::unix::fs::MetadataExt;
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use walkdir::WalkDir;
+use walkdir::os::unix::MetadataExt;
 
 const APP_NAME: &str = "inferay";
 const APP_IDENTIFIER: &str = "com.inferay.app";
@@ -143,13 +143,17 @@ fn hash_tree(root: &Path, skip: &[&str]) -> Result<String, String> {
                 .metadata()
                 .map_err(|error| format!("failed to inspect {}: {error}", path.display()))?;
             hash.update(format!("file:{relative_text}:{}\0", metadata.mode()));
-            let mut file = File::open(path)
-                .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
-            std::io::copy(&mut file, &mut hash)
-                .map_err(|error| format!("failed to read {}: {error}", path.display()))?;
+            hash.update(
+                fs::read(path)
+                    .map_err(|error| format!("failed to read {}: {error}", path.display()))?,
+            );
         }
     }
-    let digest = format!("{:x}", hash.finalize());
+    let digest = hash
+        .finalize()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect::<String>();
     Ok(digest[..12].to_owned())
 }
 
