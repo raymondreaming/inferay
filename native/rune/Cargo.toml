@@ -13,8 +13,6 @@ path = "src/main.rs"
 
 [dependencies]
 rune = { git = "https://github.com/anomalyco/rune", rev = "7dcd352858a84d93346fc734a16d71c33c8e5bb2", features = ["native-file-dialog"] }
-rune-kit = { git = "https://github.com/anomalyco/rune", rev = "7dcd352858a84d93346fc734a16d71c33c8e5bb2", features = ["markdown"] }
-rune-mac = { git = "https://github.com/anomalyco/rune", rev = "7dcd352858a84d93346fc734a16d71c33c8e5bb2" }
 inferay-server = { path = "../server" }
 inferay-presentation = { path = "../presentation" }
 inferay-core = { path = "../core" }

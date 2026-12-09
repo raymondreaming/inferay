@@ -105,11 +105,7 @@ pub async fn get(server: &str) -> IconBytes {
                 .iter()
                 .find(|(_, cell)| cell.get().is_some())
                 .map(|(key, _)| key.clone());
-            if let Some(key) = completed {
-                registry.images.remove(&key);
-            } else {
-                return None;
-            }
+            registry.images.remove(&completed?);
         }
         let cell = registry.images.entry(src.clone()).or_default().clone();
         (src, cell)
