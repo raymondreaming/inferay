@@ -2,9 +2,9 @@
 	"name": "agent-gui",
 	"type": "module",
 	"private": true,
-	"packageManager": "bun@1.4.4",
+	"packageManager": "bun@1.4.5",
 	"engines": {
-		"bun": "1.4.4"
+		"bun": "1.4.5"
 	},
 	"scripts": {
 		"preinstall": "bun scripts/check-bun-version.mjs",
@@ -38,11 +38,11 @@
 		]
 	},
 	"devDependencies": {
-		"@biomejs/biome": "^2.5.12",
-		"@types/bun": "latest",
+		"@biomejs/biome": "^2.6.10",
+		"@types/bun": "^1.4.5",
 		"husky": "^9.1.7",
-		"lint-staged": "^16.4.0",
-		"oxlint": "1.82.0"
+		"lint-staged": "^17.7.0",
+		"oxlint": "1.97.0"
 	},
 	"dependencies": {}
 }
