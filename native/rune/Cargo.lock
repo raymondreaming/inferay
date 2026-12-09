@@ -2189,8 +2189,6 @@ dependencies = [
  "reqwest",
  "resvg 0.51.0",
  "rune",
- "rune-kit",
- "rune-mac",
  "rusqlite",
  "serde_json",
  "skrifa 0.50.0",
@@ -2227,7 +2225,6 @@ dependencies = [
  "syntect",
  "tempfile",
  "tokio",
- "tokio-tungstenite 0.30.0",
  "ts-rs",
  "url",
  "uuid",
@@ -3666,17 +3663,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "pulldown-cmark"
-version = "0.13.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3db2be46835f013dd3f4fa7f5f7402c537787b54ebb6fe2b94bbdd7e2669bb7b"
-dependencies = [
- "bitflags 2.13.2",
- "memchr",
- "unicase",
-]
-
-[[package]]
 name = "pxfm"
 version = "0.1.30"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4239,23 +4225,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rune-headless"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-dependencies = [
- "rune",
-]
-
-[[package]]
-name = "rune-highlights"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-dependencies = [
- "unicode-ident",
- "wasmparser",
-]
-
-[[package]]
 name = "rune-image"
 version = "0.0.1"
 source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
@@ -4279,30 +4248,6 @@ dependencies = [
 name = "rune-justify"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-
-[[package]]
-name = "rune-kit"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-dependencies = [
- "icu_normalizer",
- "procwatch",
- "pulldown-cmark",
- "rune",
- "rune-headless",
- "rune-highlights",
- "rune-motion",
- "unicode-segmentation",
-]
-
-[[package]]
-name = "rune-mac"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-dependencies = [
- "objc2 0.6.5",
- "rune-notify",
-]
 
 [[package]]
 name = "rune-media"
@@ -4344,22 +4289,6 @@ dependencies = [
 name = "rune-motion"
 version = "0.1.0"
 source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-
-[[package]]
-name = "rune-notify"
-version = "0.0.1"
-source = "git+https://github.com/anomalyco/rune?rev=7dcd352858a84d93346fc734a16d71c33c8e5bb2#7dcd352858a84d93346fc734a16d71c33c8e5bb2"
-dependencies = [
- "async-channel",
- "async-io",
- "block2 0.6.2",
- "futures-lite",
- "objc2 0.6.5",
- "windows",
- "windows-core",
- "windows-registry",
- "zbus",
-]
 
 [[package]]
 name = "rune-paint"
@@ -6020,16 +5949,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3b1f9c3798725016c6ee5f2f57869ec0831e8bbc0ab0310a86e787e97f41389e"
 dependencies = [
  "unicode-ident",
-]
-
-[[package]]
-name = "wasmparser"
-version = "0.245.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4f08c9adee0428b7bddf3890fc27e015ac4b761cc608c822667102b8bfd6995e"
-dependencies = [
- "bitflags 2.13.2",
- "indexmap",
 ]
 
 [[package]]

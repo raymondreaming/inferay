@@ -482,10 +482,7 @@ fn setext(line: &str) -> bool {
     s.len() >= 2 && (s.bytes().all(|c| c == b'=') || s.bytes().all(|c| c == b'-'))
 }
 fn hr(line: &str) -> bool {
-    line.len() >= 3
-        && [b'-', b'*', b'_']
-            .iter()
-            .any(|c| line.bytes().all(|b| b == *c))
+    line.len() >= 3 && b"-*_".iter().any(|c| line.bytes().all(|b| b == *c))
 }
 fn cells(row: &str) -> Vec<&str> {
     let row = row.trim();
