@@ -215,3 +215,56 @@ fn automation_proposal_requires_review_and_user_save_and_restores_receipt() {
         .unwrap();
     assert_eq!(state["catalog"]["automations"][0]["enabled"], false);
 }
+
+#[test]
+fn automation_proposal_card_describes_the_job_in_words() {
+    let _serial = serial();
+    let profile = tempfile::tempdir().unwrap();
+    let backend = backend(profile.path());
+    let command: ProjectFileCommand = serde_json::from_value(serde_json::json!({"type":"saveDefinition","projectId":"p","path":"automations/a/automation.json","expectedHash":null,"content":serde_json::json!({"schema":"inferay.automation/1","id":"a","name":"Daily sweep","trigger":{"kind":"calendar","timezone":"America/New_York","days":[1,2,3,4,5,6,7],"times":["07:00"]},"overlap":"skip","may":["read_repositories","open_pr"],"execution":{"kind":"agent","provider":"claude","reasoningLevel":"high","instructions":"\nRun the sweep.\nThen report.","skills":[],"resources":[],"repositories":[],"workingDirectory":{"base":"project","path":"."},"timeoutSeconds":300}}).to_string()})).unwrap();
+    let mut render = inferay_core::chat_protocol::NativeChatRender::default();
+    render.automation_definition_proposal = Some(Box::new(command));
+    let mut state = workspace(&backend);
+    publish(&mut state, "card", render);
+    let mut rt = Runtime::new(state, view, (900., 900.), Env::new(false, 1.));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let texts: Vec<_> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    for expected in [
+        "Daily sweep",
+        "Every day at 07:00 (America/New_York)",
+        "Claude agent, high reasoning",
+        "read repositories, open pull requests",
+        "Run the sweep.",
+    ] {
+        assert!(
+            texts.iter().any(|text| text == expected),
+            "{expected} in {texts:?}"
+        );
+    }
+    assert!(
+        !texts.iter().any(|text| text.contains("automation.json")),
+        "the file path stays out of the card"
+    );
+    for (trigger, expected) in [
+        (
+            serde_json::json!({"kind":"interval","seconds":604800}),
+            "Every week",
+        ),
+        (
+            serde_json::json!({"kind":"interval","seconds":7200}),
+            "Every 2 hours",
+        ),
+        (
+            serde_json::json!({"kind":"calendar","days":[1,2,3,4,5],"times":["09:00","17:00"]}),
+            "Weekdays at 09:00, 17:00",
+        ),
+        (
+            serde_json::json!({"kind":"manual"}),
+            "Only when started by hand",
+        ),
+    ] {
+        assert_eq!(super::schedule_text(&trigger), expected);
+    }
+}
