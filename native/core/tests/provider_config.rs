@@ -20,3 +20,25 @@ fn codex_reasoning_never_exceeds_the_selected_model() {
         ["low", "medium", "high", "xhigh", "max"]
     );
 }
+
+#[test]
+fn claude_chats_carry_their_own_reasoning_level() {
+    let claude = |input: serde_json::Value| resolve(&input).reasoning_level;
+    assert_eq!(claude(json!({"agentKind": "claude"})), "medium");
+    assert_eq!(
+        claude(json!({"agentKind": "claude", "reasoningLevel": "high"})),
+        "high"
+    );
+    assert_eq!(
+        claude(json!({"agentKind": "claude", "reasoningLevel": "ultra"})),
+        "max",
+        "Codex's top level maps to Claude's"
+    );
+    assert_eq!(
+        claude(
+            json!({"agentKind": "claude", "defaults": {"agentKind": "codex", "reasoningLevel": "low"}})
+        ),
+        "medium",
+        "a Codex default does not set Claude's level"
+    );
+}

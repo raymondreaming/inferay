@@ -3523,8 +3523,10 @@ while os.read(0, 65536):
 /// the next message as a new turn, and when the background task it started
 /// finishes it reports that in a turn of its own.
 const LIVE_CLAUDE: &str = r#"#!/usr/bin/python3
-import json, os, select, time
+import json, os, select, sys, time
 from pathlib import Path
+args = sys.argv[1:]
+Path('effort').write_text(args[args.index('--effort') + 1] if '--effort' in args else '')
 def emit(event):
     print(json.dumps(event), flush=True)
 def result(text):
@@ -3781,5 +3783,26 @@ async fn changed_settings_replace_the_kept_claude_process() {
             .unwrap()
             .success(),
         "the process for the old settings ended"
+    );
+}
+
+#[tokio::test]
+#[cfg(unix)]
+async fn claude_runs_at_the_chats_reasoning_level() {
+    let profile = tempfile::tempdir().unwrap();
+    let (chat, cwd, message) = live_claude_chat(profile.path(), "claude-effort").await;
+    let at = |text: &str, level: &str| crate::chat_runtime::SendMessageInput {
+        reasoning_level: Some(level.into()),
+        reasoning_level_provided: true,
+        ..message(text)
+    };
+    chat.send_message(at("Think hard", "high")).await;
+    assert_eq!(std::fs::read_to_string(cwd.join("effort")).unwrap(), "high");
+    chat.send_message(at("Quick one", "low")).await;
+    assert_eq!(std::fs::read_to_string(cwd.join("effort")).unwrap(), "low");
+    assert_eq!(
+        std::fs::read_to_string(cwd.join("invocations.jsonl")).unwrap(),
+        "spawn\nspawn\n",
+        "a new level restarts the kept process"
     );
 }

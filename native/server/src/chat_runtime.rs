@@ -343,7 +343,7 @@ impl ChatRuntime {
             input.model = (!resolved.model.is_empty()).then_some(resolved.model);
             if input.reasoning_level_provided {
                 input.reasoning_level =
-                    (input.agent_kind == "codex").then_some(resolved.reasoning_level);
+                    (!resolved.reasoning_level.is_empty()).then_some(resolved.reasoning_level);
             }
             let session = self.ensure_session(&input).await;
             if input.expand_commands {
