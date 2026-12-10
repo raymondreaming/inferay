@@ -3287,9 +3287,20 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
         }
 
         for parent in commit.parents.iter().skip(1) {
-            let parent_column = lane_allocator
+            let mut parent_column = lane_allocator
                 .reservation_column(parent)
                 .expect("every additional parent receives a lane reservation");
+            // A commit's edge never rides a dashed work-in-progress lane: it
+            // keeps a lane of its own and converges at the parent's row.
+            if !dashed
+                && active_lanes
+                    .get(parent_column)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|lane| lane.1)
+            {
+                parent_column = lane_allocator.first_free_column();
+                lane_allocator.schedule_column_release(parent, parent_column);
+            }
             if active_lanes.len() <= parent_column {
                 active_lanes.resize(parent_column + 1, None);
             }
@@ -3786,6 +3797,46 @@ mod graph_layout_tests {
         let (_, rows) = layout_graph(complete);
         assert!(rows.iter().all(|row| row.truncated_edges.is_empty()));
         assert!(rows.last().unwrap().rails[0].ends_at_node);
+    }
+
+    #[test]
+    fn a_merge_into_the_branch_under_work_in_progress_keeps_its_own_lane() {
+        // Work in progress sits on main; a branch then merges main into itself.
+        // Its edge to main must not ride the dashed work-in-progress lane.
+        let input: Vec<_> = [
+            ("inferay-wip-current:/repo", vec!["m"]),
+            ("x", vec!["p", "m"]),
+            ("m", vec!["q"]),
+            ("p", vec!["q"]),
+            ("q", vec![]),
+        ]
+        .into_iter()
+        .map(|(hash, parents)| GraphCommit {
+            hash: hash.into(),
+            parents: parents.into_iter().map(Into::into).collect(),
+            ..Default::default()
+        })
+        .collect();
+        let (commits, rows) = layout_graph(input);
+        let (wip, merge, main) = (commits[0].column, commits[1].column, commits[2].column);
+        assert_eq!(wip, main);
+        let edge = rows[1]
+            .transitions
+            .iter()
+            .find(|transition| transition.from_column == merge)
+            .expect("the merge draws an edge towards main")
+            .to_column;
+        assert_ne!(edge, wip, "the merge edge shares the dashed lane");
+        assert!(
+            rows[1]
+                .rails
+                .iter()
+                .chain(&rows[2].rails)
+                .all(|rail| rail.column != edge || !rail.dashed)
+        );
+        assert!(rows[2].convergences.iter().any(|convergence| {
+            convergence.from_column == edge && convergence.to_column == main && !convergence.dashed
+        }));
     }
 }
 
