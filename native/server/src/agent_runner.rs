@@ -519,6 +519,7 @@ pub(crate) struct LiveClaude {
     binary: PathBuf,
     cwd: PathBuf,
     model: Option<String>,
+    reasoning_level: Option<String>,
     mcp_servers: Option<Vec<String>>,
     session_id: Option<String>,
     /// Instruction paragraphs Claude has already been given.
@@ -591,6 +592,7 @@ impl LiveClaude {
             binary: run.binary.to_owned(),
             cwd: run.invocation.cwd.clone(),
             model: run.invocation.model.clone(),
+            reasoning_level: run.invocation.reasoning_level.clone(),
             mcp_servers: run.invocation.mcp_servers.clone(),
             session_id: run.invocation.session_id.clone(),
             instructions: paragraphs(run.invocation.developer_instructions.as_deref())
@@ -605,6 +607,7 @@ impl LiveClaude {
         self.binary == binary
             && self.cwd == invocation.cwd
             && self.model == invocation.model
+            && self.reasoning_level == invocation.reasoning_level
             && self.mcp_servers == invocation.mcp_servers
             && self.session_id == invocation.session_id
     }
@@ -860,6 +863,9 @@ fn claude_invocation_args(run: &ProviderRun<'_>, mcp_config: Option<&Path>) -> V
         run.invocation.session_id.as_deref(),
         mcp_config,
     );
+    if let Some(effort) = &run.invocation.reasoning_level {
+        arguments.extend(["--effort".into(), effort.clone()]);
+    }
     arguments.extend([
         "--settings".into(),
         crate::agent_mcp::claude_policy(run.env),

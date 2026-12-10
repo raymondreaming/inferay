@@ -205,7 +205,7 @@ pub fn settings_view(input: &Value) -> ProviderSettingsView {
             })
             .collect(),
     }];
-    if kind == "codex" {
+    if matches!(kind, "codex" | "claude") {
         fields.push(ProviderSettingsField {
             key: ProviderSettingsFieldKey::ReasoningLevel,
             label: "Reasoning".into(),
@@ -213,13 +213,17 @@ pub fn settings_view(input: &Value) -> ProviderSettingsView {
                 .as_str()
                 .unwrap_or_default()
                 .into(),
-            options: reasoning_levels_for(settings["model"].as_str().unwrap_or_default())
-                .iter()
-                .map(|level| ProviderSettingsOption {
-                    id: level.id.clone(),
-                    label: level.label.clone(),
-                })
-                .collect(),
+            options: if kind == "codex" {
+                reasoning_levels_for(settings["model"].as_str().unwrap_or_default())
+            } else {
+                &catalog().claude.reasoning_levels
+            }
+            .iter()
+            .map(|level| ProviderSettingsOption {
+                id: level.id.clone(),
+                label: level.label.clone(),
+            })
+            .collect(),
         });
     }
     ProviderSettingsView {
@@ -389,7 +393,20 @@ fn catalog() -> &'static AgentCatalog {
                 ("claude-haiku-4-5", "Haiku 4.5", "Previous Haiku", None),
             ]),
             default_model: "claude-fable-5-2".into(),
-            reasoning_levels: vec![],
+            reasoning_levels: [
+                ("low", "Low", "Fastest, lightest thinking"),
+                ("medium", "Medium", "Balanced (default)"),
+                ("high", "High", "Greater depth"),
+                ("xhigh", "Extra High", "Deep reasoning"),
+                ("max", "Max", "Longest deliberation"),
+            ]
+            .into_iter()
+            .map(|(id, label, detail)| ReasoningLevel {
+                id: id.into(),
+                label: label.into(),
+                detail: detail.into(),
+            })
+            .collect(),
         },
         codex: AgentDefinition {
             kind: WorkspaceAgentKind::Codex,
@@ -501,17 +518,31 @@ pub fn resolve(input: &Value) -> ProviderSettings {
         )
         .find(|model| agent.models.iter().any(|option| option.id == *model))
         .unwrap_or(&agent.default_model);
-    let supported = reasoning_levels_for(model);
+    // Claude's levels are the first of Codex's, so one ordering maps either.
+    let (supported, fallback) = if agent.kind.as_str() == "codex" {
+        (reasoning_levels_for(model), "low")
+    } else {
+        (agent.reasoning_levels.as_slice(), "medium")
+    };
     let all = &catalog().codex.reasoning_levels;
     let reasoning = input["reasoningLevel"]
         .as_str()
         .into_iter()
-        .chain(defaults["reasoningLevel"].as_str())
+        .chain(
+            defaults["reasoningLevel"]
+                .as_str()
+                .filter(|_| agent.kind.as_str() == default_kind),
+        )
         .find_map(|level| {
             let index = all.iter().position(|option| option.id == level)?;
-            Some(supported[index.min(supported.len() - 1)].id.as_str())
+            Some(
+                supported
+                    .get(index.min(supported.len().checked_sub(1)?))?
+                    .id
+                    .as_str(),
+            )
         })
-        .unwrap_or("low");
+        .unwrap_or(fallback);
     ProviderSettings {
         agent_kind: agent.kind.clone(),
         model: model.into(),
