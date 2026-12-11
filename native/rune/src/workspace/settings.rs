@@ -47,8 +47,8 @@ static SECTIONS: &[Section] = &[
         "Agents",
         "Agents",
         &icons::SPARKLES,
-        "The provider, model and instructions every new chat starts with.",
-        &["agents"],
+        "The provider, model and instructions every new chat starts with, and your accounts.",
+        &["agents", "accounts"],
     ),
     (
         "connections",
@@ -97,6 +97,8 @@ pub(crate) struct State {
     poll: Option<Task>,
     mutation: Option<Task>,
     menu: Option<&'static str>,
+    /// The provider an added account signs in to.
+    account_kind: &'static str,
     skill: Option<String>,
     delete_skill: bool,
     database: String,
@@ -123,6 +125,8 @@ impl State {
             ("skill-prompt", "Instructions"),
             ("repo-search", "Find a repository…"),
             ("db-filter", "Filter records"),
+            ("account-name", "Name, like Work"),
+            ("account-folder", "Folder"),
         ]
         .into_iter()
         .map(|(key, placeholder)| (key, TextInput::field(placeholder)))
@@ -140,6 +144,7 @@ impl State {
             poll: None,
             mutation: None,
             menu: None,
+            account_kind: "claude",
             skill: None,
             delete_skill: false,
             database: "projects".into(),
@@ -347,6 +352,7 @@ async fn fetch_part(backend: &Backend, part: &'static str, refresh: bool) -> any
             let (info, status) = tokio::try_join!(get("/api/app-info"), get("/api/native/update"))?;
             json!({"info": info, "status": status})
         }
+        "accounts" => get("/api/agents/accounts").await?,
         "skills" => get("/api/prompts").await?,
         "database" => get("/api/databases").await?,
         "workspace" => get("/api/config/search-folders").await?,
@@ -358,8 +364,10 @@ impl Workspace {
     fn settings_loaded(&mut self, page: &'static str, refresh: bool, value: Value) {
         let state = &mut self.settings_state;
         if page == "agents" {
+            self.accounts =
+                serde_json::from_value(value["catalog"]["accounts"].clone()).unwrap_or_default();
             self.default_config = inferay_core::provider_config::resolve(
-                &json!({"defaults": value["catalog"]["defaults"]}),
+                &json!({"defaults": value["catalog"]["defaults"], "accounts": self.accounts}),
             );
             state.populate(
                 "instructions",
@@ -370,13 +378,21 @@ impl Workspace {
         }
         let checking = (page == "about" && value["status"]["status"] == "updating")
             || page == "mcp"
-                && (value["claude"]["checking"] == true || value["codex"]["checking"] == true);
+                && (value["claude"]["checking"] == true || value["codex"]["checking"] == true)
+            || page == "accounts"
+                && value["accounts"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .any(|account| account["signingIn"] == true);
         state.data.insert(page, value);
         if checking {
             state.poll = Some(crate::task::spawn(
                 async { tokio::time::sleep(std::time::Duration::from_secs(2)).await },
                 |s: &mut Workspace, _, _| {
-                    if s.settings && matches!(s.settings_state.page, "connections" | "general") {
+                    if s.settings
+                        && matches!(s.settings_state.page, "connections" | "general" | "agents")
+                    {
                         s.load_settings(false);
                     }
                 },
@@ -416,8 +432,13 @@ impl Workspace {
                 match result {
                     Ok(value) => {
                         if saved_defaults {
-                            s.default_config =
-                                inferay_core::provider_config::resolve(&json!({"defaults": value}));
+                            s.default_config = inferay_core::provider_config::resolve(
+                                &json!({"defaults": value, "accounts": s.accounts}),
+                            );
+                        }
+                        if submitted["action"] == "add" {
+                            s.settings_state.set_text("account-name", "");
+                            s.settings_state.set_text("account-folder", "");
                         }
                         if saved_skill {
                             if deleted_skill {

@@ -13,8 +13,8 @@ impl Workspace {
                 "github" => "GitHub",
                 _ => "",
             };
-            // Pages that combine parts label each one.
-            if parts.len() > 1 {
+            // Pages that combine parts label each one, unless its cards are titled.
+            if parts.len() > 1 && !title.is_empty() {
                 panel = panel.child(
                     Ink::new(12.)
                         .weight(SEMIBOLD)
@@ -44,6 +44,7 @@ impl Workspace {
                 "about" => self.about_settings(data),
                 "appearance" => self.appearance_settings(),
                 "agents" => self.agent_settings(data),
+                "accounts" => self.account_settings(data),
                 "workspace" => self.folder_settings(data),
                 "mcp" => self.mcp_settings(data),
                 "github" => self.github_settings(data),
@@ -158,6 +159,23 @@ impl Workspace {
                     self.settings_choice(key, field["value"].as_str().unwrap_or(""), options),
                 ));
         }
+        let config = &self.default_config;
+        let mut accounts = self
+            .accounts
+            .iter()
+            .filter(|account| account.kind == config.agent_kind)
+            .map(|account| (account.id.clone(), account.name.clone()))
+            .peekable();
+        if accounts.peek().is_some() {
+            let options = std::iter::once((String::new(), "Default".to_owned()))
+                .chain(accounts)
+                .collect();
+            defaults = defaults.child(setting_row("Account").child(self.settings_choice(
+                "account",
+                &config.account,
+                options,
+            )));
+        }
         let instructions = section(
             "Global agent instructions",
             "Your default AGENTS.md. Every new chat inherits these instructions.",
@@ -178,6 +196,153 @@ impl Workspace {
             ),
         );
         col().child(defaults).child(instructions)
+    }
+
+    /// Each provider's default account, then the added ones, with what their
+    /// CLI reports and the actions it supports.
+    fn account_settings(&self, data: &Value) -> El {
+        let state = &self.settings_state;
+        let home = std::env::var("HOME").unwrap_or_default();
+        let tilde = |folder: &str| match folder.strip_prefix(&home) {
+            Some(rest) if !home.is_empty() => format!("~{rest}"),
+            _ => folder.to_owned(),
+        };
+        let mut card = section(
+            "Accounts",
+            "Each account signs in with its own folder. Chats pick one from the provider menu.",
+        );
+        for (index, account) in data["accounts"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .enumerate()
+        {
+            let kind = account["kind"].as_str().unwrap_or("claude").to_owned();
+            let id = account["id"].as_str().unwrap_or("").to_owned();
+            let signed_in = account["signedIn"] == true;
+            let details = [account["email"].as_str(), account["plan"].as_str()]
+                .into_iter()
+                .flatten()
+                .collect::<Vec<_>>()
+                .join(" · ");
+            let status = if account["signingIn"] == true {
+                "Finish signing in in your browser…".to_owned()
+            } else if let Some(error) = account["error"].as_str() {
+                error.to_owned()
+            } else if !signed_in {
+                "Not signed in".to_owned()
+            } else if details.is_empty() {
+                "Signed in".to_owned()
+            } else {
+                details
+            };
+            let mut name = row()
+                .items_center()
+                .gap(ui(6.))
+                .child(text(Ink::body(), account["name"].as_str().unwrap_or("")).shrink());
+            if id.is_empty() {
+                name = name.child(text(Ink::new(11.).hex(crate::colors::INK_FAINT), "Default"));
+            }
+            let mut line = row()
+                .items_center()
+                .gap(ui(12.))
+                .py(ui(11.))
+                .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
+                .border_layout()
+                .child(crate::ui::provider_mark(&kind, 16.))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .gap(ui(2.))
+                        .child(name)
+                        .child(text(
+                            Ink::new(11.).hex(if signed_in {
+                                crate::colors::INK_SECONDARY
+                            } else {
+                                crate::colors::INK_MUTED
+                            }),
+                            status,
+                        ))
+                        .child(text(
+                            Ink::new(11.).hex(crate::colors::INK_FAINT),
+                            tilde(account["folder"].as_str().unwrap_or("")),
+                        )),
+                );
+            let action = move |action: &'static str| {
+                let body = json!({"action": action, "kind": kind, "id": id});
+                move |s: &mut Workspace| {
+                    s.save_settings(Method::POST, "/api/agents/accounts".into(), body.clone())
+                }
+            };
+            line = line.child(if signed_in {
+                button("Sign out")
+                    .key(format!("account-sign-out-{index}"))
+                    .on_press(action("logout"))
+            } else {
+                button("Sign in")
+                    .key(format!("account-sign-in-{index}"))
+                    .on_press(action("login"))
+            });
+            if account["id"].as_str().is_some_and(|id| !id.is_empty()) {
+                line = line.child(
+                    button("Remove")
+                        .key(format!("account-remove-{index}"))
+                        .on_press(action("remove")),
+                );
+            }
+            if state.busy {
+                line = line.opacity(0.6);
+            }
+            card = card.child(line);
+        }
+        let kind = state.account_kind;
+        let mut providers = row().gap(ui(4.));
+        for (value, label) in [("claude", "Claude"), ("codex", "Codex")] {
+            providers = providers.child(
+                selected(format!("account-kind-{value}"), label, kind == value)
+                    .on_press(move |s: &mut Workspace| s.settings_state.account_kind = value),
+            );
+        }
+        let slug = state
+            .text("account-name")
+            .to_lowercase()
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|part| !part.is_empty())
+            .collect::<Vec<_>>()
+            .join("-");
+        card.child(setting_row("Add an account").child(providers))
+            .child(
+                row()
+                    .gap(ui(8.))
+                    .pb(ui(6.))
+                    .child(state.field("account-name").w(ui(180.)))
+                    .child(state.field("account-folder").grow(1.))
+                    .child(
+                        button("Add")
+                            .key("add-account")
+                            .on_press(|s: &mut Workspace| {
+                                let state = &s.settings_state;
+                                let body = json!({
+                                    "action": "add",
+                                    "kind": state.account_kind,
+                                    "name": state.text("account-name"),
+                                    "folder": state.text("account-folder"),
+                                });
+                                s.save_settings(Method::POST, "/api/agents/accounts".into(), body);
+                            }),
+                    ),
+            )
+            .child(
+                text(
+                    Ink::new(11.).hex(crate::colors::INK_MUTED),
+                    format!(
+                        "An empty folder means ~/.{kind}-{}. It is created if missing.",
+                        if slug.is_empty() { "name" } else { &slug }
+                    ),
+                )
+                .pb(ui(6.)),
+            )
     }
 
     fn folder_settings(&self, data: &Value) -> El {
@@ -460,7 +625,7 @@ impl Workspace {
 
     fn select_setting(&mut self, key: &str, value: String) {
         self.settings_state.menu = None;
-        if matches!(key, "model" | "reasoningLevel") {
+        if matches!(key, "model" | "reasoningLevel" | "account") {
             let mut config = self.settings_state.data["agents"]["catalog"]["defaults"].clone();
             config[key] = value.into();
             self.save_settings(Method::POST, "/api/native/provider-config".into(), config);
