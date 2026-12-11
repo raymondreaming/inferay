@@ -12,6 +12,7 @@ The desktop app (`native/rune`) is built on [Rune](https://github.com/anomalyco/
 | `native/diff-engine` | Local Git reads, operations, diffs, and graph projection |
 | `native/server` | HTTP/WebSocket APIs, providers, persistence, projects, and network integrations |
 | `native/tooling` | API reference and release tooling |
+| `native/tear` | [Tear](tear.md) model tests that drive the shared models through sequences of actions |
 
 There is no browser renderer or HTML fallback route. Shared media and authenticated APIs remain available. See [the desktop app](../native/rune/README.md) for capabilities, remaining feature gaps, and native build instructions.
 

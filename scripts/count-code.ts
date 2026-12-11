@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 
 const root = resolve(import.meta.dir, "..");
 const excludedDirectory =
-	/^(?:tests?|__tests__|__fixtures__|fixtures|__mocks__|vendor|tooling|scripts|node_modules|target|dist|build|coverage|generated|__generated__)$/;
+	/^(?:tests?|__tests__|__fixtures__|fixtures|__mocks__|vendor|tooling|tear|scripts|node_modules|target|dist|build|coverage|generated|__generated__)$/;
 const excludedFile =
 	/(?:\.(?:test|spec|stories|generated|gen)\.|(?:^|[.-])styles?(?:[.-]|$))/i;
 

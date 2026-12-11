@@ -21,6 +21,7 @@
 		"check": "bash scripts/check-architecture.sh",
 		"check:architecture": "bash scripts/check-architecture.sh",
 		"check:native": "cargo check --manifest-path native/rune/Cargo.toml",
+		"test:tear": "cargo build -p inferay-tear && tear test native/tear --no-build --runs 200",
 		"code": "bun scripts/count-code.ts",
 		"generate:api": "cargo run -p inferay-tooling --bin export-api-reference"
 	},
@@ -38,6 +39,7 @@
 		]
 	},
 	"devDependencies": {
+		"@anomaly/tear": "0.3.1",
 		"@biomejs/biome": "^2.6.10",
 		"@types/bun": "^1.4.5",
 		"husky": "^9.1.7",

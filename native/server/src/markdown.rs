@@ -696,6 +696,44 @@ mod incremental_tests {
         );
     }
 
+    #[tear_pbt::test]
+    fn incremental_patches_match_full_parsing_for_any_chunking() {
+        use tear_pbt::prelude::{r#gen as g, *};
+        let fragment = g::constant_from([
+            "a",
+            " ",
+            "\n",
+            "\n\n",
+            "\r\n",
+            "# ",
+            "- ",
+            "1. ",
+            "> ",
+            "  ",
+            "```",
+            "````",
+            "```rust\n",
+            "~~~",
+            "---",
+            "===",
+            "*",
+            "_",
+            "`",
+            "[",
+            "](x)",
+            "|",
+            "| a | b |\n",
+            "|---|---|\n",
+            "🙂",
+        ]);
+        let text = g::vec(fragment, 0..=12).map(|parts| parts.concat());
+        property(
+            (text, g::usize_range(1..=5), g::bool()),
+            |_cx, (text, stride, chat)| check_prefixes(&text, stride, chat),
+        )
+        .check();
+    }
+
     #[test]
     fn open_code_appends_match_full_parsing_across_delimiters() {
         for text in [

@@ -60,3 +60,81 @@ fn child_paths_cannot_escape_their_parent_or_use_ambient_resolution() {
         base.join("repo")
     ));
 }
+
+#[tear_pbt::test]
+fn resolved_paths_never_leave_their_allowed_roots() {
+    use std::path::Component;
+    use tear_pbt::prelude::{r#gen as g, *};
+    let segments = || {
+        g::vec(
+            g::constant_from([
+                "repo",
+                "home",
+                "src",
+                "repo-other",
+                "..",
+                ".",
+                "",
+                "...",
+                "..\\x",
+                " ",
+            ]),
+            0..=6,
+        )
+    };
+    let root = g::constant_from([
+        "",
+        "repo/",
+        "/path-policy-fixture/repo/",
+        "/path-policy-fixture/",
+        "/",
+        "//",
+    ]);
+    let separator = g::constant_from(["/", "/", "\\"]);
+    property(
+        (
+            root,
+            segments(),
+            segments(),
+            separator,
+            g::usize_range(0..=6),
+        ),
+        |cx, (root, directory, child, separator, detour)| {
+            let base = base();
+            let allowed = AllowedPaths::new("repo", "home", &base).unwrap();
+            let roots = [base.join("repo"), base.join("home")];
+            let lexical = |path: &Path| {
+                path.components()
+                    .all(|part| matches!(part, Component::RootDir | Component::Normal(_)))
+            };
+            let path = format!("{root}{}", directory.join(separator));
+            let resolved = allowed.resolve_allowed_local_path(&path);
+            cx.collect(if resolved.is_some() {
+                "allowed"
+            } else {
+                "refused"
+            });
+            prop_assert_eq!(resolved.is_some(), allowed.is_allowed_local_path(&path));
+            if let Some(resolved) = &resolved {
+                prop_assert!(lexical(resolved), "{resolved:?} is not normalized");
+                prop_assert!(roots.iter().any(|root| resolved.starts_with(root)));
+            }
+            let mut detoured = directory.clone();
+            let at = detour.max(1).min(detoured.len());
+            detoured.splice(at..at, ["src", "..", "."]);
+            prop_assert_eq!(
+                allowed.resolve_allowed_local_path(format!("{root}{}", detoured.join("/"))),
+                allowed.resolve_allowed_local_path(format!("{root}{}", directory.join("/"))),
+                "a detour through src/.. changed the resolution"
+            );
+            let child = child.join(separator);
+            if let Some(file) = allowed.resolve_allowed_child_path(&path, &child) {
+                cx.collect("child allowed");
+                prop_assert!(lexical(&file), "{file:?} is not normalized");
+                prop_assert!(file.starts_with(resolved.as_ref().unwrap()));
+                prop_assert!(is_safe_relative_path(&child));
+            }
+        },
+    )
+    .check();
+}

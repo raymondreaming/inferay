@@ -365,7 +365,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d045de693cb712d0b22c6a64be5b953f67b3ce00ab5ad3dd5d8b441886ab8e1a"
 dependencies = [
  "quote",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -1001,6 +1001,7 @@ dependencies = [
  "csv",
  "serde",
  "serde_json",
+ "tear-pbt",
  "ts-rs",
  "url",
  "uuid",
@@ -1051,6 +1052,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "syntect",
+ "tear-pbt",
  "tempfile",
  "tokio",
  "ts-rs",
@@ -1058,6 +1060,20 @@ dependencies = [
  "uuid",
  "wait-timeout",
  "walkdir 3.0.0",
+]
+
+[[package]]
+name = "inferay-tear"
+version = "0.1.0"
+dependencies = [
+ "inferay-core",
+ "inferay-presentation",
+ "inferay-server",
+ "serde",
+ "serde_json",
+ "tear-host",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]
@@ -2326,6 +2342,55 @@ dependencies = [
  "thiserror",
  "walkdir 2.5.1",
  "yaml-rust",
+]
+
+[[package]]
+name = "tear-host"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tear-protocol",
+]
+
+[[package]]
+name = "tear-pbt"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
+dependencies = [
+ "serde_json",
+ "tear-pbt-core",
+ "tear-pbt-macros",
+]
+
+[[package]]
+name = "tear-pbt-core"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "tear-pbt-macros"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 3.0.10",
+]
+
+[[package]]
+name = "tear-protocol"
+version = "0.1.0"
+source = "git+https://github.com/anomalyco/tear?rev=0ec1fd441f5b0ab795ccaf195c20804da3d31a1a#0ec1fd441f5b0ab795ccaf195c20804da3d31a1a"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
