@@ -264,7 +264,7 @@ impl Workspace {
                 .count();
             let label = format!("{title} {count}");
             let chip = if state.category == kind {
-                filled_button(kind, &label, Ink::small(), 0xebebeb15)
+                filled_button(kind, &label, Ink::small(), crate::colors::STROKE)
             } else {
                 button(kind, &label)
             };

@@ -294,13 +294,9 @@ impl Workspace {
                 .px(ui(4.))
                 .gap(ui(4.));
             if name == "provider" {
-                option = option.child(icon_sized(
-                    if chat.config.agent_kind.as_str() == "codex" {
-                        &icons::CODEX
-                    } else {
-                        &icons::SPARKLES
-                    },
-                    10.,
+                option = option.child(crate::ui::provider_mark(
+                    chat.config.agent_kind.as_str(),
+                    13.,
                 ));
             }
             option = option

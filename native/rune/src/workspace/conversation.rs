@@ -91,7 +91,10 @@ impl Workspace {
                     .items_center()
                     .h(ui(300.))
                     .gap(ui(12.))
-                    .child(icon_sized(&icons::CODEX, 28.))
+                    .child(crate::ui::provider_mark(
+                        chat.config.agent_kind.as_str(),
+                        36.,
+                    ))
                     .child(Ink::new(18.).text("What would you like to work on?"))
                     .child(
                         Ink::small()

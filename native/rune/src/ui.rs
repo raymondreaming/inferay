@@ -101,9 +101,28 @@ pub fn icon(glyph: &'static Icon) -> El {
 }
 
 pub fn icon_sized(glyph: &'static Icon, size: f32) -> El {
+    // Provider marks are brand artwork, drawn in their own colors.
+    if [&crate::icons::CLAUDE, &crate::icons::CODEX]
+        .iter()
+        .any(|mark| std::ptr::eq(*mark, glyph))
+    {
+        return rune::icon(glyph, ui(size));
+    }
     rune::icon(glyph, ui(size))
         .icon_one_color()
         .color(rgba(crate::colors::INK_SECONDARY))
+}
+
+/// The mark of the provider a chat or run uses.
+pub fn provider_mark(kind: &str, size: f32) -> El {
+    icon_sized(
+        if kind == "claude" {
+            &crate::icons::CLAUDE
+        } else {
+            &crate::icons::CODEX
+        },
+        size,
+    )
 }
 
 pub fn border(el: El, hex: u32) -> El {
