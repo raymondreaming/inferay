@@ -459,7 +459,7 @@ impl Workspace {
                 );
             }
             content = content.child(
-                item.child(small.line_text(name))
+                item.child(small.weight(MEDIUM).line_text(name))
                     .on_press_tx(move |s: &mut Workspace, tx| s.open_project_page(name, tx)),
             );
         }
@@ -471,6 +471,7 @@ impl Workspace {
                 .items_center()
                 .child(
                     small
+                        .weight(MEDIUM)
                         .line_text(if self.repository_edit_task.is_some() {
                             "Updating repositories…"
                         } else {

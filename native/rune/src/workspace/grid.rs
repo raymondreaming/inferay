@@ -216,6 +216,21 @@ impl Workspace {
                     s.conversations[index].input.focus();
                 }
             })
+            .child(
+                pane_header()
+                    .key(format!("chat-header-{index}"))
+                    .child(crate::ui::provider_mark(
+                        self.conversations[index].config.agent_kind.as_str(),
+                        14.,
+                    ))
+                    .child(
+                        crate::ui::Ink::small()
+                            .weight(crate::ui::MEDIUM)
+                            .line_text(self.conversations[index].title.clone())
+                            .grow(1.)
+                            .min_w(0.),
+                    ),
+            )
             .child(self.transcript(index))
             .child(self.composer(index))
     }
@@ -267,4 +282,18 @@ impl Workspace {
         }
         self.persist_workspace_preferences(Some(request));
     }
+}
+
+/// The bar along the top of every grid pane, chat or file: the same height
+/// and divider, so panes side by side line up.
+pub(super) fn pane_header() -> El {
+    row()
+        .h(ui(34.))
+        .shrink()
+        .pl(ui(12.))
+        .pr(ui(6.))
+        .gap(ui(8.))
+        .items_center()
+        .border_sides([0., 0., 1., 0.], rgba(crate::colors::STROKE))
+        .border_layout()
 }

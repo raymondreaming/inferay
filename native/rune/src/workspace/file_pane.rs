@@ -1,9 +1,9 @@
 //! Read-only files opened beside the chats as dock panes.
 use super::*;
-use crate::colors::{self, rgba};
+use crate::colors;
 use crate::repository::diff_view::{code, gutter};
 use crate::syntax::LineStyles;
-use crate::ui::{Ink, MEDIUM, button, icon_sized};
+use crate::ui::{Ink, SEMIBOLD, button, icon_sized};
 use crate::zoom::ui;
 use rune::{El, GrowthSpec, ScrollSpec, col, row};
 use std::borrow::Cow;
@@ -179,23 +179,27 @@ impl Workspace {
 
     pub(super) fn file_pane(&self, index: usize) -> El {
         let file = &self.files[index];
-        let header = row()
-            .h(ui(34.))
-            .shrink()
-            .pl(ui(12.))
-            .pr(ui(6.))
-            .gap(ui(8.))
-            .items_center()
-            .border_sides([0., 0., 1., 0.], rgba(colors::STROKE))
-            .border_layout()
+        let header = super::grid::pane_header()
             .child(icon_sized(crate::icons::file_icon(file.name()), 14.))
-            .child(
-                Ink::small()
-                    .weight(MEDIUM)
-                    .line_text(file.name().to_owned())
-                    .grow(1.)
-                    .min_w(0.),
-            )
+            // The whole path, its folders quiet and the file name strong.
+            .child({
+                let folder = &file.path[..file.path.len() - file.name().len()];
+                let mut path = row().grow(1.).min_w(0.).items_center();
+                if !folder.is_empty() {
+                    path = path.child(
+                        Ink::small()
+                            .hex(colors::INK_MUTED)
+                            .line_text(folder.to_owned())
+                            .key(format!("file-path-{index}"))
+                            .shrink(),
+                    );
+                }
+                path.child(
+                    Ink::small()
+                        .weight(SEMIBOLD)
+                        .line_text(file.name().to_owned()),
+                )
+            })
             .child(
                 button("")
                     .key(format!("close-file-{index}"))
@@ -286,21 +290,6 @@ impl Workspace {
                     )
             }
         };
-        let footer = row()
-            .h(ui(24.))
-            .shrink()
-            .px(ui(12.))
-            .items_center()
-            .border_sides([1., 0., 0., 0.], rgba(colors::STROKE))
-            .border_layout()
-            .child(
-                Ink::new(10.)
-                    .mono()
-                    .hex(colors::INK_MUTED)
-                    .line_text(file.path.clone())
-                    .key(format!("file-path-{index}"))
-                    .shrink(),
-            );
         col()
             .key(file_pane_key(index))
             .w_full()
@@ -309,7 +298,6 @@ impl Workspace {
             .min_h(0.)
             .child(header)
             .child(body)
-            .child(footer)
     }
 }
 

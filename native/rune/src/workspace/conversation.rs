@@ -128,7 +128,6 @@ impl Workspace {
             .grow(1.)
             .min_h(0.)
             .w_full()
-            .pt(ui(8.))
             .pb(ui(8.))
             .child(header)
             .child(
