@@ -438,11 +438,7 @@ impl Workspace {
         let small = Ink::small();
         let viewport = rune::memo::layout_size("sidebar-scroll").map_or(0., |[_, h]| h);
         let mut content = col().min_h(viewport);
-        for (glyph, name) in [
-            (&icons::BOOKMARK, "Memory"),
-            (&icons::SPARKLES, "Plugins"),
-            (&icons::WORKFLOW, "Automations"),
-        ] {
+        for name in ["Memory", "Automations"] {
             let mut item = button("")
                 .key(format!("page-{name}"))
                 .label(name)
@@ -462,40 +458,39 @@ impl Workspace {
                 );
             }
             content = content.child(
-                item.child(icon(glyph))
-                    .child(small.line_text(name))
+                item.child(small.line_text(name))
                     .on_press_tx(move |s: &mut Workspace, tx| s.open_project_page(name, tx)),
             );
         }
         content = content.child(
-            button("")
-                .key("repositories-toggle")
+            row()
+                .key("repositories-header")
                 .h(ui(32.))
-                .gap(ui(10.))
-                .child(icon(&icons::GIT_BRANCH))
-                .child(small.line_text("Repositories"))
-                .child(el().grow(1.))
-                .child(icon(if self.repositories_collapsed {
-                    &icons::CHEVRON_RIGHT
-                } else {
-                    &icons::CHEVRON_DOWN
-                }))
-                .on_press(|s: &mut Workspace| s.repositories_collapsed = !s.repositories_collapsed),
-        );
-        content = content.child(
-            button(if self.repository_edit_task.is_some() {
-                "Updating repositories…"
-            } else {
-                "Add repository…"
-            })
-            .key("sidebar-add-repository")
-            .label("Add repository to current project")
-            .h(ui(32.))
-            .child(icon(&icons::PLUS))
-            .on_press_tx(|s: &mut Workspace, tx| s.edit_repository(None, tx)),
+                .pl(ui(9.))
+                .items_center()
+                .child(
+                    small
+                        .line_text(if self.repository_edit_task.is_some() {
+                            "Updating repositories…"
+                        } else {
+                            "Repositories"
+                        })
+                        .grow(1.)
+                        .min_w(0.),
+                )
+                .child(
+                    button("")
+                        .key("sidebar-add-repository")
+                        .label("Add repository to current project")
+                        .w(ui(28.))
+                        .h(ui(28.))
+                        .px(ui(7.))
+                        .child(icon(&icons::PLUS))
+                        .on_press_tx(|s: &mut Workspace, tx| s.edit_repository(None, tx)),
+                ),
         );
         for (i, (name, path)) in self.projects[self.project].repositories.iter().enumerate() {
-            if self.repositories_collapsed || !self.repository_is_open(path) {
+            if !self.repository_is_open(path) {
                 continue;
             }
             let selected_path = path.clone();
@@ -506,8 +501,7 @@ impl Workspace {
                 .h(ui(32.))
                 .grow(1.)
                 .min_w(0.)
-                .pl(ui(26.))
-                .child(icon(&icons::GIT_BRANCH))
+                .pl(ui(18.))
                 .child(small.line_text(name.clone()).grow(1.).min_w(0.));
             if let Some(stats) = self.repository_stats.get(path) {
                 entry = entry

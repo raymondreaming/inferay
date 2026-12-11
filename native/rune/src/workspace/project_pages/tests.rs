@@ -108,10 +108,6 @@ fn project_pages_save_review_and_preserve_conflicting_drafts() {
     );
     rt.frame(1. / 60.);
     assert!(rt.find("memory-graph").is_some());
-    rt.update(|s, tx| s.open_project_page("Plugins", tx));
-    pump(&mut rt, idle);
-    rt.frame(1. / 60.);
-    assert!(rt.find("plugins-page").is_some());
 }
 
 #[test]

@@ -9,7 +9,6 @@ mod automation_editor;
 mod automation_history;
 mod automations;
 mod memory;
-mod plugins;
 #[cfg(test)]
 mod tests;
 
@@ -30,14 +29,6 @@ const FIELDS: &[(&str, &str)] = &[
     ("title", "Title"),
     ("body", "Note"),
     ("tags", "Tags, separated by commas"),
-    ("file", "File contents"),
-    ("connection-name", "Connection name"),
-    ("connection-secret", "Secret"),
-    ("connection-alias", "API_KEY"),
-    ("connection-id", "Choose a connection"),
-    ("connection-url", "https://api.example.com/"),
-    ("connection-header", "Authorization"),
-    ("connection-prefix", "Bearer "),
 ];
 
 pub(crate) struct State {
@@ -49,17 +40,15 @@ pub(crate) struct State {
     pub(crate) selected: Option<String>,
     pub(crate) screen: &'static str,
     pub(crate) detail: Value,
-    pub(crate) library: Value,
-    pub(crate) connection: Value,
     pub(crate) automation_baseline: Value,
     pub(crate) automation_submitted: Value,
     pub(crate) automation_configure: bool,
     pub(crate) automation_menu: Option<&'static str>,
     pub(crate) automation_save: Option<Task>,
     pub(crate) viewport_width: f32,
-    pub(crate) draft: Value,
     pub(crate) original: Value,
     pub(crate) review: Option<Value>,
+    pub(crate) draft: Value,
     pub(crate) confirmation: Option<(String, Value)>,
     pub(crate) error: Option<String>,
     pub(crate) notice: Option<String>,
@@ -84,7 +73,6 @@ impl State {
         let mut fields = HashMap::new();
         for &(key, placeholder) in FIELDS {
             let mut input = TextInput::field(placeholder);
-            input.secret = key == "connection-secret";
             input.typography = (12., 20.4);
             if key == "name" {
                 input.typography = (24., 32.);
@@ -105,17 +93,15 @@ impl State {
             selected: None,
             screen: "detail",
             detail: Value::Null,
-            library: Value::Null,
-            connection: Value::Null,
             automation_baseline: Value::Null,
             automation_submitted: Value::Null,
             automation_configure: false,
             automation_menu: None,
             automation_save: None,
             viewport_width: 1400.,
-            draft: Value::Null,
             original: Value::Null,
             review: None,
+            draft: Value::Null,
             confirmation: None,
             error: None,
             notice: None,
@@ -348,16 +334,8 @@ impl Workspace {
         if self.project_pages.mutating {
             return;
         }
-        if self.project_pages.screen == "edit"
-            || (self.project_pages.screen == "library"
-                && self.project_pages.detail["content"].is_string()
-                && self.project_pages.text("file") != text(&self.project_pages.detail, "content"))
-        {
-            self.project_pages.page = Some(if self.project_pages.screen == "edit" {
-                "Automations"
-            } else {
-                "Plugins"
-            });
+        if self.project_pages.screen == "edit" {
+            self.project_pages.page = Some("Automations");
             self.project_pages.error =
                 Some("Save or cancel your current edits before opening another page.".into());
             return;
@@ -395,7 +373,7 @@ impl Workspace {
         if key == "search" && self.project_pages.page == Some("Memory") {
             self.search_project_memory();
         }
-        if self.project_pages.page == Some("Automations") && !["search", "file"].contains(&key) {
+        if self.project_pages.page == Some("Automations") && key != "search" {
             self.queue_automation_save();
         }
     }
@@ -462,14 +440,6 @@ impl Workspace {
                 }
             }
             "detail" => state.detail = value,
-            "library" => {
-                state.library = value;
-                state.detail = Value::Null;
-            }
-            "library-file" => {
-                state.set("file", value["content"].as_str().unwrap_or(""));
-                state.detail = value;
-            }
             "save-note" => {
                 state.screen = "detail";
                 self.reload_project_page();
@@ -480,27 +450,6 @@ impl Workspace {
                 state.original["file"] = json!({"id":definition["id"],"definition":definition,"sourcePath":value["sourcePath"],"sourceHash":value["sourceHash"]});
                 state.screen = "detail";
                 state.notice = None;
-                self.reload_project_page();
-            }
-            "save-library-file" => {
-                state.detail = Value::Null;
-                state.notice =
-                    Some("File saved. Review changed inputs before enabling schedules.".into());
-                self.reload_project_page();
-            }
-            "connection-saved" => {
-                state.connection = Value::Null;
-                state.set("connection-secret", "");
-                state.confirmation = None;
-                let path = query(
-                    "/api/projects/connections",
-                    &[("projectId", &state.project)],
-                );
-                self.project_request(path, None, "connections");
-            }
-            "tool-bindings-saved" => {
-                state.original = Value::Null;
-                state.draft = Value::Null;
                 self.reload_project_page();
             }
             "review" => state.review = Some(value),
@@ -516,18 +465,6 @@ impl Workspace {
                     value[key] = json!(items);
                 }
                 state.data["history"] = value;
-            }
-            "connections" => {
-                state.detail = value;
-                state.screen = "connections";
-            }
-            "effects" => {
-                state.detail = value;
-                state.screen = "effects";
-            }
-            "effect-updated" => {
-                let path = query("/api/projects/effects", &[("projectId", &state.project)]);
-                self.project_request(path, None, "effects");
             }
             "run-chat" => {
                 state.page = None;
@@ -696,7 +633,6 @@ impl Workspace {
         } else {
             page = page.child(match state.page {
                 Some("Automations") => self.automations_page(),
-                Some("Plugins") => self.plugins_page(),
                 _ => self.memory_page(),
             });
         }
@@ -720,12 +656,7 @@ impl Workspace {
                                             .to_owned();
                                         let body =
                                             command.get("body").cloned().unwrap_or(command.clone());
-                                        let target = if path == "/api/projects/connections" {
-                                            "connection-saved"
-                                        } else {
-                                            "mutation"
-                                        };
-                                        s.project_request(path, Some(body), target);
+                                        s.project_request(path, Some(body), "mutation");
                                     },
                                 ))
                                 .child(button("cancel-project-change", "Cancel").on_press(
