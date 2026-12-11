@@ -314,7 +314,6 @@ impl RepositoryView {
                 super::keyboard::handle_key(s, &path, event, tx)
             },
         )
-        .on_layout(layout_watch(&self.path))
         .child(self.toolbar());
         if self.loading && self.graph.commits.is_empty() {
             root = root.child(
@@ -389,7 +388,16 @@ impl RepositoryView {
                     .inert(),
             );
         }
-        root
+        // The size is watched on a wrapper keyed by repository: a view opened
+        // in place of another in the same space would otherwise never hear
+        // its size and keep a narrow default, stacking Changes underneath.
+        col()
+            .key(format!("repository-bounds-{}", self.path))
+            .w_full()
+            .h_full()
+            .min_w(0.)
+            .on_layout(layout_watch(&self.path))
+            .child(root)
     }
 }
 
