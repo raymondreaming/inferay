@@ -257,3 +257,36 @@ fn opening_and_closing_files_saves_the_dock_layout() {
     rt.update(|s, _| s.close_file(0));
     assert!(!saved(&mut rt).contains(&id));
 }
+
+#[test]
+fn long_lines_scroll_sideways_instead_of_being_cut_off() {
+    let _serial = serial();
+    let profile = tempfile::tempdir().unwrap();
+    let repository = repository();
+    let root = repository.path().to_string_lossy().into_owned();
+    std::fs::write(
+        repository.path().join("wide.rs"),
+        format!("let x = \"{}\";\n", "w".repeat(400)),
+    )
+    .unwrap();
+    let backend = RUNTIME
+        .block_on(Backend::connect(profile.path().to_owned()))
+        .unwrap();
+    let mut view = Workspace::empty();
+    view.status.clear();
+    view.backend = Arc::new(tokio::sync::OnceCell::new_with(Some(backend)));
+    view.projects[0].repositories = vec![("app".into(), root.clone())];
+    let mut rt = view_runtime(view, (1280., 820.));
+    frames(&mut rt);
+    rt.update(move |s, tx| s.open_file(root.clone(), "wide.rs".into(), tx));
+    run_until(&mut rt, |s| {
+        s.files.first().is_some_and(|file| file.text.is_some())
+    });
+    frames(&mut rt);
+    let (pane, _) = rt.presented("file-scroll-x-0").unwrap();
+    let (code, _) = rt.presented("file-code-0").unwrap();
+    assert!(
+        code[2] > pane[2] * 1.5,
+        "the code is wider than its pane: {code:?} {pane:?}"
+    );
+}

@@ -280,6 +280,21 @@ fn with_max_reasoning(mut options: Vec<ModelOption>, caps: &[(&str, &str)]) -> V
     options
 }
 
+/// The short name a model shows under, or its id when the catalog has none.
+pub fn model_label(kind: &str, model: &str) -> String {
+    agent_definition(kind)
+        .and_then(|agent| agent.models.iter().find(|option| option.id == model))
+        .map_or_else(
+            || model.to_owned(),
+            |option| {
+                option
+                    .short_label
+                    .clone()
+                    .unwrap_or_else(|| option.label.clone())
+            },
+        )
+}
+
 pub fn reasoning_levels_for(model: &str) -> &'static [ReasoningLevel] {
     let codex = &catalog().codex;
     let cap = codex

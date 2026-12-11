@@ -598,6 +598,14 @@ impl Workspace {
                     .map(|(_, p)| p.clone())
             });
         self.repository_views.remove(&path);
+        // Its files go with it: they can no longer be read from a closed repository.
+        let project = self.project;
+        let before = self.files.len();
+        self.files
+            .retain(|file| file.project != project || file.root != path);
+        if self.files.len() != before {
+            self.save_dock(None);
+        }
         if let Some(next) = next {
             self.open_repository(next);
             if let Some(view) = self.current_repository_mut() {
