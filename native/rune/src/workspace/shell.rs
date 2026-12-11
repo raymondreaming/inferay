@@ -113,7 +113,7 @@ impl Workspace {
                     }),
             );
         } else {
-            body = body.child(self.sidebar_view());
+            body = body.child(self.sidebar_view(false));
         }
         let mut card = border(
             row()
@@ -297,8 +297,13 @@ impl Workspace {
             .child(
                 button("New")
                     .key("new-button")
-                    .child(icon(&icons::CHEVRON_DOWN))
-                    .on_press(|s: &mut Workspace| s.new_menu = !s.new_menu),
+                    .child(icon_sized(&icons::PLUS, 12.))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside {
+                            s.new_menu = true;
+                        }
+                    })
+                    .on_press(|s: &mut Workspace| s.new_menu = true),
             )
             .child(tabs)
             .child(
@@ -323,14 +328,18 @@ impl Workspace {
         };
         let mut menu = menu_surface()
             .key("new-menu")
-            .fill(rgb(colors::CANVAS))
             .w(ui(if self.new_project_name.is_some() {
                 300.
             } else {
                 180.
             }))
             .anchored("new-button", rune::Side::Bottom, rune::Align::Start, ui(8.))
-            .modal(true, close);
+            .modal(true, close)
+            .on_hover_change(|s: &mut Workspace, inside, _| {
+                if !inside && s.new_project_name.is_none() {
+                    s.new_menu = false;
+                }
+            });
         if let Some(name) = &self.new_project_name {
             let field = input::field(name, "new-project-name", |s: &mut Workspace| {
                 s.new_project_name.as_mut().expect("new project name")
@@ -454,33 +463,38 @@ impl Workspace {
         Some(menu)
     }
 
-    /// The closed sidebar, drawn over the chats on the app's own background
-    /// until the pointer leaves it.
+    /// The closed sidebar's chats and repositories, floating over the chats in
+    /// the app's surface color until the pointer leaves it.
     fn sidebar_peek_view(&self) -> Option<El> {
         if self.sidebar || !self.sidebar_peek {
             return None;
         }
         Some(shadow_lg(border(
             el().key("sidebar-peek")
-                .pin(Some(ui(6.)), Some(0.), None, Some(ui(6.)))
+                .pin(Some(ui(6.)), Some(0.), None, None)
                 .w(ui(self.sidebar_width))
-                .radius(ui(12.))
-                .clip_rounded(ui(12.))
-                .fill(rgb(colors::CANVAS))
+                .py(ui(4.))
+                .radius(ui(10.))
+                .clip_rounded(ui(10.))
+                .fill(rgb(colors::SURFACE))
                 .on_hover_change(|s: &mut Workspace, inside, _| {
                     if !inside {
                         s.sidebar_peek = false;
                     }
                 })
-                .child(self.sidebar_view()),
+                .child(self.sidebar_view(true)),
             colors::FILL_HOVER,
         )))
     }
 
-    fn sidebar_view(&self) -> El {
+    /// The sidebar, or with `peek` its compact floating form: content height,
+    /// no Settings footer and no resize handle.
+    fn sidebar_view(&self, peek: bool) -> El {
         let small = Ink::small();
         let viewport = rune::memo::layout_size("sidebar-scroll").map_or(0., |[_, h]| h);
-        let mut content = col().min_h(viewport).child(self.sidebar_search());
+        let mut content = col()
+            .min_h(if peek { 0. } else { viewport })
+            .child(self.sidebar_search());
         for name in ["Memory", "Automations"] {
             let mut item = button("")
                 .key(format!("page-{name}"))
@@ -672,6 +686,17 @@ impl Workspace {
                     }
                 }),
             );
+        }
+        if peek {
+            return col()
+                .key("sidebar-scroll")
+                .w_full()
+                .max_h(ui(460.))
+                .px(ui(8.))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(content);
         }
         content = content.child(el().grow(1.)).child(
             button("")
