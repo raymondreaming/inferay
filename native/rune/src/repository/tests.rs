@@ -1039,3 +1039,25 @@ fn arrow_keys_reach_the_graph_after_switching_from_a_tab_whose_chat_was_focused(
     press(&mut rt, Key::Left, Mods::default());
     assert!(!rt.state.repository, "← closes it again");
 }
+
+#[test]
+fn a_repository_opened_in_place_of_another_keeps_changes_beside_the_graph() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut rt, first, second) = repository_workspace(directory.path());
+    rt.state.repository_expanded = true;
+    rt.update(|s, tx| {
+        s.show_graph(Some(first.clone()), tx);
+    });
+    wait_for_graph(&mut rt);
+    rt.update(|s, _| s.open_repository(second.clone()));
+    wait_for_graph(&mut rt);
+    let view = current(&rt.state);
+    assert_eq!(view.path, second);
+    let panel = rect(&rt, "git-changes-panel").unwrap();
+    let graph = rect(&rt, "graph-header").unwrap();
+    assert!(
+        panel[0] > graph[0] && panel[1] < graph[1] + graph[3],
+        "Changes sits beside the graph, not under it: {panel:?} {graph:?}"
+    );
+}
