@@ -244,7 +244,9 @@ pub fn titlebar_surface() -> El {
         .pl(96.)
 }
 
-const BEAM_FRAMES: usize = 120;
+// Every frame of a running beam repaints the whole window, so the beam steps
+// at 30 fps: smooth enough for a slow glow, a quarter of the cost of 120.
+const BEAM_FRAMES: usize = 30;
 const BEAM_SLOT: f32 = 1. / BEAM_FRAMES as f32;
 static BEAM_STOPS: [(f32, f32); 4] = [(0., 1.), (BEAM_SLOT, 1.), (BEAM_SLOT + 1e-4, 0.), (1., 0.)];
 
@@ -352,7 +354,7 @@ pub fn border_beam(key: &str, radius: f32) -> El {
                         phase,
                         stops: &BEAM_STOPS,
                         still: if frame == 0 { 1. } else { 0. },
-                        fps: 120.,
+                        fps: 30.,
                     }),
             );
         }

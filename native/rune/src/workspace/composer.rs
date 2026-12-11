@@ -51,7 +51,7 @@ fn activity_matrix() -> El {
                     phase: delay,
                     stops: &ACTIVITY_STOPS,
                     still: 0.5,
-                    fps: 60.,
+                    fps: 30.,
                 }),
         );
     }
