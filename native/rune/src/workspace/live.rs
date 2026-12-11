@@ -403,7 +403,8 @@ impl Workspace {
                         );
                     }
                     let mut message = json!({"images":uploaded,"type":"chat:send", "paneId":pane, "text":text,
-                        "agentKind":config.agent_kind, "model":config.model, "reasoningLevel":config.reasoning_level});
+                        "agentKind":config.agent_kind, "model":config.model, "reasoningLevel":config.reasoning_level,
+                        "account":config.account});
                     if let Some(cwd) = &saved.cwd {
                         message["cwd"] = cwd.clone().into();
                     }

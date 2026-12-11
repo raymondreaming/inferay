@@ -129,6 +129,8 @@ pub(crate) struct DockResize {
 pub struct Workspace {
     pub(crate) backend: Arc<tokio::sync::OnceCell<Arc<Backend>>>,
     pub(crate) default_config: inferay_core::provider_config::ProviderSettings,
+    /// Added provider accounts; each provider's default account is implicit.
+    pub(crate) accounts: Vec<inferay_core::provider_config::ProviderAccount>,
     pub(crate) projects: Vec<Project>,
     pub(crate) closed_projects: HashSet<String>,
     pub(crate) closed_repositories: HashMap<String, HashSet<String>>,
@@ -250,6 +252,7 @@ impl Workspace {
         Self {
             backend: Default::default(),
             default_config: inferay_core::provider_config::resolve(&serde_json::json!({})),
+            accounts: vec![],
             projects: vec![Project {
                 id: None,
                 name: "Loading workspace…".into(),
@@ -336,6 +339,7 @@ impl Workspace {
         self.closed_projects = session.closed_projects;
         self.closed_repositories = session.closed_repositories;
         self.default_config = session.default_config;
+        self.accounts = session.accounts;
         self.sidebar = !session.sidebar_collapsed;
         self.sidebar_width = session.sidebar_width;
         self.zoom = session.zoom;
@@ -367,7 +371,7 @@ impl Workspace {
                 input.set_content(&session.drafts.get(&pane.id).cloned().unwrap_or_default());
                 let config = session.chat_settings.get(&pane.id).cloned().unwrap_or_else(|| {
                     inferay_core::provider_config::resolve(
-                        &serde_json::json!({"agentKind":pane.agent_kind,"defaults":self.default_config}),
+                        &serde_json::json!({"agentKind":pane.agent_kind,"defaults":self.default_config,"accounts":self.accounts}),
                     )
                 });
                 let mut chat = Conversation::new(project, input, config);

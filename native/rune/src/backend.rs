@@ -390,6 +390,72 @@ mod tests {
 }
 
 #[cfg(test)]
+mod account_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn accounts_and_each_chats_account_survive_save_and_restore() {
+        let profile = tempfile::tempdir().unwrap();
+        let folders = tempfile::tempdir().unwrap();
+        let folder = folders.path().join("work");
+        let mut config = inferay_server::ServerConfig::new(
+            "127.0.0.1:0".parse().unwrap(),
+            PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."),
+        );
+        config.user_data_dir = profile.path().into();
+        let auth = header::HeaderValue::from_str(&config.auth_token).unwrap();
+        let server = inferay_server::ServerHandle::start(config).unwrap();
+        let origin = format!("http://{}", server.local_addr());
+        let pane = RUNTIME.block_on(async {
+            let backend = Backend {
+                _server: Some(server),
+                client: Client::builder().no_proxy().build().unwrap(),
+                origin,
+                auth,
+            };
+            let add = json!({"action":"add","kind":"claude","name":"Work","folder":folder});
+            backend
+                .request(Method::POST, "/api/agents/accounts", Some(add))
+                .await
+                .unwrap();
+            assert!(folder.is_dir(), "adding an account creates its folder");
+            let defaults = json!({"agentKind":"claude","account":"claude-work"});
+            backend
+                .request(Method::POST, "/api/native/provider-config", Some(defaults))
+                .await
+                .unwrap();
+            let workspace = backend
+                .request(Method::POST, "/api/agent/state/initialize", Some(json!({})))
+                .await
+                .unwrap();
+            let pane = workspace["state"]["groups"][0]["panes"][0]["id"]
+                .as_str()
+                .unwrap()
+                .to_owned();
+            let chat = json!({"paneId":pane,"agentKind":"claude","account":"claude-work"});
+            let saved = backend
+                .request(Method::POST, "/api/native/provider-config", Some(chat))
+                .await
+                .unwrap();
+            assert_eq!(saved["account"], "claude-work");
+            let catalog = backend
+                .request(Method::GET, "/api/native/provider-config", None)
+                .await
+                .unwrap();
+            assert_eq!(catalog["accounts"][0]["name"], "Work");
+            assert_eq!(catalog["defaults"]["account"], "claude-work");
+            pane
+        });
+        let session = crate::session::load(profile.path()).unwrap();
+        assert_eq!(session.accounts.len(), 1);
+        assert_eq!(session.accounts[0].folder, folder.to_string_lossy());
+        assert_eq!(session.chat_settings[&pane].account, "claude-work");
+        assert_eq!(session.default_config.account, "claude-work");
+    }
+}
+
+#[cfg(test)]
 mod project_page_tests {
     use super::*;
     use serde_json::json;

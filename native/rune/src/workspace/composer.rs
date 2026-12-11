@@ -251,7 +251,15 @@ impl Workspace {
                         }),
                     ),
             )
-            .child(self.composer_options(index, definition.label, model, reasoning));
+            .child(self.composer_options(
+                index,
+                match self.account_name(&chat.config) {
+                    Some(account) => format!("{} · {account}", definition.label),
+                    None => definition.label,
+                },
+                model,
+                reasoning,
+            ));
         composer = composer.child(shell);
         if chat.completion.menu["show"] == true && chat.input.is_focused() {
             composer = composer.child(self.completion_popup(index));
@@ -554,6 +562,17 @@ impl Workspace {
         }
     }
 
+    /// The name of a chat's account, when it isn't the provider's default.
+    pub(crate) fn account_name(
+        &self,
+        config: &inferay_core::provider_config::ProviderSettings,
+    ) -> Option<&str> {
+        self.accounts
+            .iter()
+            .find(|account| account.id == config.account)
+            .map(|account| account.name.as_str())
+    }
+
     pub(crate) fn popup(&self, index: usize, name: &'static str) -> El {
         let config = &self.conversations[index].config;
         let catalog =
@@ -564,16 +583,36 @@ impl Workspace {
             "afk" => catalog.agents.afk,
             _ => catalog.agents.codex,
         };
-        let options: Vec<(String, String)> = match name {
-            "provider" => vec![
-                ("codex".into(), "Codex".into()),
-                ("claude".into(), "Claude".into()),
-                ("afk".into(), "AFK".into()),
-            ],
+        // Each choice: its key, label, whether it is current, and the settings it sets.
+        let options: Vec<(String, String, bool, serde_json::Value)> = match name {
+            "provider" => {
+                let mut options = Vec::new();
+                for (kind, label) in [("codex", "Codex"), ("claude", "Claude"), ("afk", "AFK")] {
+                    let current = config.agent_kind.as_str() == kind;
+                    options.push((
+                        kind.to_owned(),
+                        label.to_owned(),
+                        current && config.account.is_empty(),
+                        serde_json::json!({"agentKind": kind, "account": ""}),
+                    ));
+                    for account in self.accounts.iter().filter(|a| a.kind.as_str() == kind) {
+                        options.push((
+                            account.id.clone(),
+                            format!("{label} · {}", account.name),
+                            current && config.account == account.id,
+                            serde_json::json!({"agentKind": kind, "account": account.id}),
+                        ));
+                    }
+                }
+                options
+            }
             "model" => definition
                 .models
                 .into_iter()
-                .map(|m| (m.id, m.label))
+                .map(|m| {
+                    let patch = serde_json::json!({"model": m.id});
+                    (m.id.clone(), m.label, config.model == m.id, patch)
+                })
                 .collect(),
             _ => if config.agent_kind.as_str() == "codex" {
                 inferay_core::provider_config::reasoning_levels_for(&config.model).to_vec()
@@ -581,7 +620,10 @@ impl Workspace {
                 definition.reasoning_levels
             }
             .into_iter()
-            .map(|r| (r.id, r.label))
+            .map(|r| {
+                let patch = serde_json::json!({"reasoningLevel": r.id});
+                (r.id.clone(), r.label, config.reasoning_level == r.id, patch)
+            })
             .collect(),
         };
         let mut menu = menu_surface()
@@ -589,12 +631,7 @@ impl Workspace {
             .pin(Some(ui(12.)), None, None, Some(ui(46.)))
             .w(ui(180.))
             .modal(true, |s: &mut Workspace| s.menu = None);
-        for (value, label) in options {
-            let selected = match name {
-                "provider" => config.agent_kind.as_str() == value,
-                "model" => config.model == value,
-                _ => config.reasoning_level == value,
-            };
+        for (value, label, selected, patch) in options {
             let mut option = plain_button("")
                 .key(format!("composer-option-{index}-{value}"))
                 .w_full();
@@ -608,7 +645,6 @@ impl Workspace {
             } else {
                 option.hover(rgba(crate::colors::FILL_HOVER))
             };
-            let chosen = value.clone();
             menu = menu.child(
                 option
                     .label(label.clone())
@@ -616,11 +652,10 @@ impl Workspace {
                     .on_press(move |s: &mut Workspace| {
                         let mut input = serde_json::to_value(&s.conversations[index].config)
                             .unwrap_or_default();
-                        input[match name {
-                            "provider" => "agentKind",
-                            "model" => "model",
-                            _ => "reasoningLevel",
-                        }] = chosen.clone().into();
+                        for (key, value) in patch.as_object().into_iter().flatten() {
+                            input[key] = value.clone();
+                        }
+                        input["accounts"] = serde_json::to_value(&s.accounts).unwrap_or_default();
                         s.conversations[index].config =
                             inferay_core::provider_config::resolve(&input);
                         s.menu = None;

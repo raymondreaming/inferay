@@ -538,7 +538,7 @@ impl Workspace {
                         };
                         let config = session.chat_settings.get(&pane).cloned().unwrap_or_else(|| {
                             inferay_core::provider_config::resolve(
-                                &json!({"agentKind":saved_pane.agent_kind,"defaults":s.default_config}),
+                                &json!({"agentKind":saved_pane.agent_kind,"defaults":s.default_config,"accounts":s.accounts}),
                             )
                         });
                         let mut input = TextInput::new();

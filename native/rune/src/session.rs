@@ -21,6 +21,7 @@ pub struct Project {
 }
 pub struct Session {
     pub default_config: inferay_core::provider_config::ProviderSettings,
+    pub accounts: Vec<inferay_core::provider_config::ProviderAccount>,
     pub projects: Vec<Project>,
     pub closed_projects: std::collections::HashSet<String>,
     pub closed_repositories: HashMap<String, std::collections::HashSet<String>>,
@@ -226,6 +227,11 @@ pub fn load(root: &Path) -> Result<Session> {
         .map(|v| serde_json::from_str(&v))
         .transpose()?
         .unwrap_or_default();
+    let accounts: Vec<inferay_core::provider_config::ProviderAccount> =
+        value("inferay-provider-accounts")?
+            .map(|v| serde_json::from_str(&v))
+            .transpose()?
+            .unwrap_or_default();
     let mut drafts = HashMap::new();
     let mut chat_settings = HashMap::new();
     for pane in workspace.panes() {
@@ -239,14 +245,17 @@ pub fn load(root: &Path) -> Result<Session> {
                 "agentKind": pane.agent_kind,
                 "model": value(&format!("inferay-chat-model-{}", pane.id))?,
                 "reasoningLevel": value(&format!("inferay-chat-reasoning-{}", pane.id))?,
+                "account": value(&format!("inferay-chat-account-{}", pane.id))?,
+                "accounts": accounts,
                 "defaults": defaults,
             })),
         );
     }
     Ok(Session {
         default_config: inferay_core::provider_config::resolve(
-            &serde_json::json!({"defaults":defaults}),
+            &serde_json::json!({"defaults":defaults, "accounts":accounts}),
         ),
+        accounts,
         sidebar_width: inferay_presentation::appearance::sidebar_resize(
             &serde_json::json!({"stored": value("main-sidebar-width")?}),
         )

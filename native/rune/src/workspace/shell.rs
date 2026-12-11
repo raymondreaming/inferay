@@ -731,10 +731,14 @@ impl Workspace {
                             let mut detail = if chat.run.is_loading {
                                 "Working".to_owned()
                             } else {
-                                inferay_core::provider_config::model_label(
+                                let model = inferay_core::provider_config::model_label(
                                     chat.config.agent_kind.as_str(),
                                     &chat.config.model,
-                                )
+                                );
+                                match self.account_name(&chat.config) {
+                                    Some(account) => format!("{model} · {account}"),
+                                    None => model,
+                                }
                             };
                             if !chat.queue.is_empty() {
                                 detail.push_str(&format!(" · {} queued", chat.queue.len()));
