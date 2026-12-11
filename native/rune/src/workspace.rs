@@ -540,7 +540,7 @@ impl Workspace {
                     paths
                         .into_iter()
                         .filter_map(|path| {
-                            inferay_native_diff::get_repository_change_summary(&path)
+                            inferay_native_diff::get_git_change_summary(&path)
                                 .map(|summary| (path, summary))
                         })
                         .collect::<HashMap<_, _>>()

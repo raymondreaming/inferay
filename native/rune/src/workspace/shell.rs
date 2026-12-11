@@ -502,7 +502,9 @@ impl Workspace {
                 .h(ui(32.))
                 .grow(1.)
                 .min_w(0.)
-                .pl(ui(18.))
+                .pl(ui(12.))
+                .gap(ui(8.))
+                .child(icon_sized(&icons::GIT_BRANCH, 13.))
                 .child(small.line_text(name.clone()).grow(1.).min_w(0.));
             if let Some(stats) = self.repository_stats.get(path) {
                 entry = entry
