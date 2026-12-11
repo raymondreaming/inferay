@@ -95,6 +95,9 @@ pub struct SendMessageInput {
     pub reasoning_level: Option<String>,
     #[serde(skip)]
     pub reasoning_level_provided: bool,
+    /// The provider account to run on; empty is the default account.
+    #[serde(default)]
+    pub account: String,
     /// MCP servers this chat needs, by name. Absent keeps every configured
     /// server, which costs ~4.75s of spawn time per turn when eight are set up.
     #[serde(rename = "mcpServers")]
@@ -144,6 +147,8 @@ struct ChatSession {
     agent_kind: String,
     model: Option<String>,
     reasoning_level: Option<String>,
+    /// The provider account, whose folder holds the session; empty is the default.
+    account: String,
     /// MCP servers this pane needs, by name. `None` keeps every configured
     /// server; narrowing it skips reconnecting the rest on each spawn, which
     /// measured at 4.75s of wall clock per turn with eight servers set up.
@@ -192,6 +197,8 @@ impl ChatSession {
         (input.cwd_provided && self.cwd != input.cwd)
             || (input.reference_paths_provided && self.reference_paths != input.reference_paths)
             || self.mcp_servers != input.mcp_servers
+            // Sessions live inside an account's folder.
+            || self.account != input.account
             || inferay_core::provider_config::requires_new_session(
                 &self.agent_kind,
                 self.model.as_deref(),
@@ -336,10 +343,13 @@ impl ChatRuntime {
         let mut already_admitted = input.queued_claim;
         let mut chained_steps: Vec<ChainStep> = Vec::new();
         loop {
-            let resolved = inferay_core::provider_config::resolve(
-                &json!({"agentKind":input.agent_kind,"model":input.model,"reasoningLevel":input.reasoning_level}),
-            );
+            let accounts = crate::agent_account::saved_accounts(&self.client_storage).await;
+            let resolved = inferay_core::provider_config::resolve(&json!({
+                "agentKind":input.agent_kind,"model":input.model,
+                "reasoningLevel":input.reasoning_level,"account":input.account,"accounts":accounts
+            }));
             input.agent_kind = resolved.agent_kind.as_str().to_owned();
+            input.account = resolved.account;
             input.model = (!resolved.model.is_empty()).then_some(resolved.model);
             if input.reasoning_level_provided {
                 input.reasoning_level =
@@ -393,6 +403,7 @@ impl ChatRuntime {
                 provider: input.agent_kind.clone(),
                 model: input.model.clone(),
                 reasoning_level: input.reasoning_level.clone(),
+                account: input.account.clone(),
                 cwd: input.cwd.clone(),
                 reference_paths: input.reference_paths.clone(),
                 mcp_servers: input.mcp_servers.clone(),
@@ -509,6 +520,7 @@ impl ChatRuntime {
                 }
                 state.agent_kind = input.agent_kind.clone();
                 state.model.clone_from(&input.model);
+                state.account.clone_from(&input.account);
                 if input.reasoning_level_provided {
                     state.reasoning_level.clone_from(&input.reasoning_level);
                 }
@@ -1259,6 +1271,9 @@ impl ChatRuntime {
                 .as_ref()
                 .and_then(|r| r.reasoning_level.clone())
                 .or_else(|| input.reasoning_level.clone()),
+            account: saved_reference
+                .as_ref()
+                .map_or_else(|| input.account.clone(), |r| r.account.clone()),
             mcp_servers: input.mcp_servers.clone(),
             session_id,
             clients: input
@@ -1440,7 +1455,7 @@ impl ChatRuntime {
         } else {
             None
         };
-        let (agent_kind, invocation, handle, mut diagnostics, pane_id, idle) = {
+        let (agent_kind, account, invocation, handle, mut diagnostics, pane_id, idle) = {
             let mut state = session.lock().await;
             if state.cancelled {
                 return String::new();
@@ -1509,6 +1524,7 @@ impl ChatRuntime {
             }});
             (
                 state.agent_kind.clone(),
+                state.account.clone(),
                 CodexInvocationContext {
                     cwd: state.cwd.clone(),
                     reference_paths: state.reference_paths.clone(),
@@ -1548,23 +1564,28 @@ impl ChatRuntime {
                     _ => AgentKind::Claude,
                 };
                 let binary = self.resolver.resolve_agent_binary(kind);
-                let environment = self.resolver.create_agent_env(kind);
+                let mut environment = self.resolver.create_agent_env(kind);
+                if let Some(account) = crate::agent_account::saved_accounts(&self.client_storage)
+                    .await
+                    .into_iter()
+                    .find(|saved| saved.id == account)
+                {
+                    crate::agent_account::sign_in_as(&mut environment, kind, &account.folder);
+                }
                 let mut protocol = AgentProtocolContext::new(invocation.cwd.clone());
                 protocol.reference_paths = invocation.reference_paths.clone();
                 protocol.session_id = invocation.session_id.clone();
-                if live
-                    .as_ref()
-                    .is_some_and(|live| !live.serves(&binary, &invocation))
-                {
+                let run = crate::agent_runner::ProviderRun {
+                    binary: &binary,
+                    prompt: &prompt,
+                    invocation: &invocation,
+                    env: &environment,
+                };
+                if live.as_ref().is_some_and(|live| !live.serves(&run)) {
                     live = None;
                 }
                 let executed = crate::agent_runner::run_agent(
-                    crate::agent_runner::ProviderRun {
-                        binary: &binary,
-                        prompt: &prompt,
-                        invocation: &invocation,
-                        env: &environment,
-                    },
+                    run,
                     kind,
                     &handle,
                     &self.pid_tracker,
@@ -1656,7 +1677,11 @@ impl ChatRuntime {
                         &state.agent_kind,
                         &id,
                         &state.cwd,
-                        (state.model.as_deref(), state.reasoning_level.as_deref()),
+                        (
+                            state.model.as_deref(),
+                            state.reasoning_level.as_deref(),
+                            &state.account,
+                        ),
                     )
                     .await;
                 drop(state);
@@ -2242,6 +2267,7 @@ fn queued_input(pane: String, next: QueuedMessageInfo, state: &ChatSession) -> S
         provider: state.agent_kind.clone(),
         model: state.model.clone(),
         reasoning_level: state.reasoning_level.clone(),
+        account: state.account.clone(),
         cwd: state.cwd.clone(),
         reference_paths: state.reference_paths.clone(),
         mcp_servers: state.mcp_servers.clone(),
@@ -2252,6 +2278,7 @@ fn queued_input(pane: String, next: QueuedMessageInfo, state: &ChatSession) -> S
         model: execution.model,
         reasoning_level: execution.reasoning_level,
         reasoning_level_provided: true,
+        account: execution.account,
         cwd: execution.cwd,
         cwd_provided: true,
         reference_paths: execution.reference_paths,

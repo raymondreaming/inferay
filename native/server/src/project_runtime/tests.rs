@@ -3969,3 +3969,65 @@ async fn claude_runs_at_the_chats_reasoning_level() {
         "a new level restarts the kept process"
     );
 }
+
+#[tokio::test]
+#[cfg(unix)]
+async fn a_chats_account_folder_reaches_claude_and_switching_accounts_starts_a_new_session() {
+    let profile = tempfile::tempdir().unwrap();
+    let (project, _) = chat_fixture(profile.path());
+    let binary = profile.path().join(".local/bin/claude");
+    let script = std::fs::read_to_string(&binary).unwrap().replace(
+        "assert 'Captured skill instructions' in str(args), args",
+        "import os\nwith Path('accounts.jsonl').open('a') as f:\n    f.write(json.dumps([os.environ.get('CLAUDE_CONFIG_DIR'), '--resume' in args]) + '\\n')",
+    );
+    std::fs::write(binary, script).unwrap();
+    let folder = profile.path().join(".claude-work");
+    let accounts = json!([{"id":"claude-work","kind":"claude","name":"Work","folder":folder}]);
+    std::fs::write(
+        profile.path().join("client-storage.json"),
+        json!({crate::agent_account::ACCOUNTS_KEY: accounts.to_string()}).to_string(),
+    )
+    .unwrap();
+    let runtime = runtime(profile.path());
+    let chat = chats(&runtime, profile.path());
+    let cwd = profile.path().join("projects").join(project);
+    let send = |text: &str, account: &str| crate::chat_runtime::SendMessageInput {
+        pane_id: "account-chat".into(),
+        agent_kind: "claude".into(),
+        account: account.into(),
+        text: text.into(),
+        cwd: cwd.clone(),
+        cwd_provided: true,
+        ..Default::default()
+    };
+    chat.send_message(send("On the work account", "claude-work"))
+        .await;
+    let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
+    let reference = persistence
+        .read_session_reference("account-chat")
+        .await
+        .unwrap();
+    assert_eq!(reference.account, "claude-work");
+    chat.send_message(send("Back on the default account", ""))
+        .await;
+    let launches = std::fs::read_to_string(cwd.join("accounts.jsonl"))
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str::<Value>(line).unwrap())
+        .collect::<Vec<_>>();
+    // The kept work process cannot serve the default account, and the work
+    // session is not resumed outside its folder.
+    assert_eq!(
+        launches,
+        [json!([folder, false]), json!([null, false])],
+        "{launches:?}"
+    );
+    assert_eq!(
+        persistence
+            .read_session_reference("account-chat")
+            .await
+            .unwrap()
+            .account,
+        ""
+    );
+}

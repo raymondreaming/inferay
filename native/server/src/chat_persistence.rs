@@ -29,6 +29,8 @@ pub struct QueuedExecution {
     pub provider: String,
     pub model: Option<String>,
     pub reasoning_level: Option<String>,
+    #[serde(default)]
+    pub account: String,
     pub cwd: PathBuf,
     pub reference_paths: Vec<PathBuf>,
     pub mcp_servers: Option<Vec<String>>,
@@ -44,6 +46,9 @@ pub struct ChatSessionReference {
     pub model: Option<String>,
     #[serde(default)]
     pub reasoning_level: Option<String>,
+    /// The provider account whose folder holds the session; empty is the default.
+    #[serde(default)]
+    pub account: String,
 }
 
 #[derive(Clone)]
@@ -330,7 +335,7 @@ impl ChatPersistence {
         provider: &str,
         session_id: &str,
         cwd: &Path,
-        configuration: (Option<&str>, Option<&str>),
+        configuration: (Option<&str>, Option<&str>, &str),
     ) -> Result<(), String> {
         if provider.trim().is_empty() || session_id.trim().is_empty() {
             return Err("Missing provider session reference".into());
@@ -341,6 +346,7 @@ impl ChatPersistence {
             cwd: cwd.into(),
             model: configuration.0.map(str::to_owned),
             reasoning_level: configuration.1.map(str::to_owned),
+            account: configuration.2.into(),
         };
         self.transaction(pane_id, move |connection, pane| {
             write_document(connection, pane, "session", &reference)

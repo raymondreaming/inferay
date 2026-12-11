@@ -93,6 +93,19 @@ pub struct ProviderSettings {
     pub agent_kind: WorkspaceAgentKind,
     pub model: String,
     pub reasoning_level: String,
+    /// The account the chat runs on; empty is the provider's default account.
+    #[serde(default)]
+    pub account: String,
+}
+
+/// A signed-in provider account: a CLI config folder (`CLAUDE_CONFIG_DIR` or
+/// `CODEX_HOME`) that keeps its own login and sessions.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize, serde::Serialize, ts_rs::TS)]
+pub struct ProviderAccount {
+    pub id: String,
+    pub kind: WorkspaceAgentKind,
+    pub name: String,
+    pub folder: String,
 }
 
 #[derive(serde::Serialize, ts_rs::TS)]
@@ -238,10 +251,15 @@ pub struct ProviderCatalog {
     pub agents: AgentCatalog,
     pub reasoning_levels: Vec<ReasoningLevel>,
     pub defaults: ProviderSettings,
+    pub accounts: Vec<ProviderAccount>,
 }
 
 /// Shared serializer for the native endpoint and the build's prerender snapshot.
-pub fn renderer_catalog(defaults: &Value, skills: &[crate::prompts::Prompt]) -> ProviderCatalog {
+pub fn renderer_catalog(
+    defaults: &Value,
+    accounts: &[ProviderAccount],
+    skills: &[crate::prompts::Prompt],
+) -> ProviderCatalog {
     let mut agents = catalog().clone();
     for definition in [
         &mut agents.agent,
@@ -254,7 +272,8 @@ pub fn renderer_catalog(defaults: &Value, skills: &[crate::prompts::Prompt]) -> 
     ProviderCatalog {
         agents,
         reasoning_levels: catalog().codex.reasoning_levels.clone(),
-        defaults: resolve(&json!({"defaults": defaults})),
+        defaults: resolve(&json!({"defaults": defaults, "accounts": accounts})),
+        accounts: accounts.to_vec(),
     }
 }
 
@@ -513,6 +532,8 @@ fn agent_definition(kind: &str) -> Option<&'static AgentDefinition> {
     }
 }
 
+/// Settings a chat can run with. An account survives only when `accounts`
+/// lists it for the same provider; anything else runs on the default account.
 pub fn resolve(input: &Value) -> ProviderSettings {
     let defaults = &input["defaults"];
     let default_kind = defaults["agentKind"]
@@ -558,9 +579,25 @@ pub fn resolve(input: &Value) -> ProviderSettings {
             )
         })
         .unwrap_or(fallback);
+    let account = input["account"]
+        .as_str()
+        .or_else(|| {
+            defaults["account"]
+                .as_str()
+                .filter(|_| input["account"].is_null() && agent.kind.as_str() == default_kind)
+        })
+        .filter(|id| {
+            input["accounts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|account| account["id"] == *id && account["kind"] == agent.kind.as_str())
+        })
+        .unwrap_or_default();
     ProviderSettings {
         agent_kind: agent.kind.clone(),
         model: model.into(),
+        account: account.into(),
         reasoning_level: if agent.reasoning_levels.is_empty() {
             String::new()
         } else {

@@ -117,6 +117,7 @@ pub fn export_renderer_types(config: &ts_rs::Config) -> Result<(), ts_rs::Export
     files::DirectoryQuickPicks::export_all(config)?;
     markdown_stream::Input::export_all(config)?;
     agent_account::AgentAccountProviderStatus::export_all(config)?;
+    agent_account::AccountStatus::export_all(config)?;
     mcp_connections::McpProviderStatus::export_all(config)?;
     mcp_connections::McpAction::export_all(config)?;
     forge::ForgeAccount::export_all(config)?;
@@ -175,6 +176,7 @@ struct ServerState {
     allowed_paths: AllowedPaths,
     agent_command_resolver: Arc<AgentCommandResolver>,
     mcp_connections: mcp_connections::Connections,
+    account_logins: agent_account::PendingLogins,
     agent_state_store: Arc<Mutex<AgentStateStore>>,
     background_dir: PathBuf,
     client_storage: Arc<tokio::sync::Mutex<client_storage::ClientStorage>>,
@@ -426,6 +428,7 @@ fn build_router_with_connection_reset(
         allowed_paths,
         agent_command_resolver,
         mcp_connections: Default::default(),
+        account_logins: Default::default(),
         agent_state_store,
         background_dir: config.user_data_dir.join("backgrounds"),
         client_storage,
@@ -645,7 +648,7 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
                 .client_storage
                 .lock()
                 .await
-                .select(&["inferay-default-chat-settings"])
+                .select(&["inferay-default-chat-settings", agent_account::ACCOUNTS_KEY])
                 .await
                 .unwrap_or_default();
             let defaults = entries
@@ -654,7 +657,9 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
                 .and_then(|text| serde_json::from_str::<Value>(text).ok())
                 .unwrap_or(Value::Null);
             Ok(json!(inferay_core::provider_config::renderer_catalog(
-                &defaults, &skills
+                &defaults,
+                &agent_account::accounts_from(&entries),
+                &skills
             )))
         }
         ("/api/native/provider-config", "POST") => provider_configuration(state, request).await,
@@ -678,6 +683,8 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
         ("/api/config/pick-folder", "POST") => Ok(json!({"folder": selected_folder_path().await})),
 
         ("/api/agents/account-status", "GET") => agent_account::account_status(state).await,
+        ("/api/agents/accounts", "GET") => agent_account::accounts(state).await,
+        ("/api/agents/accounts", "POST") => agent_account::act(state, request).await,
         ("/api/agents/mcp-action", "POST") => mcp_connections::act(state, request).await,
         ("/api/agents/mcp-status", "GET") => {
             let kind = match query_value(&request, "provider").as_deref() {
@@ -853,12 +860,13 @@ async fn provider_configuration(state: &ServerState, request: Request) -> ApiRes
 }
 
 async fn save_provider_configuration(state: &ServerState, mut input: Value) -> ApiResult {
+    let storage = state.client_storage.lock().await;
     let Some(pane_id) = input["paneId"].as_str().map(str::to_owned) else {
+        input["accounts"] = json!(agent_account::accounts_from(
+            &storage.select(&[agent_account::ACCOUNTS_KEY]).await?
+        ));
         let resolved = json!(inferay_core::provider_config::resolve(&input));
-        state
-            .client_storage
-            .lock()
-            .await
+        storage
             .update(std::collections::BTreeMap::from([(
                 "inferay-default-chat-settings".into(),
                 Some(Value::String(resolved.to_string())),
@@ -866,17 +874,24 @@ async fn save_provider_configuration(state: &ServerState, mut input: Value) -> A
             .await?;
         return Ok(resolved);
     };
-    let storage = state.client_storage.lock().await;
     let fields = [
         ("model", format!("inferay-chat-model-{pane_id}")),
         (
             "reasoningLevel",
             format!("inferay-chat-reasoning-{pane_id}"),
         ),
+        ("account", format!("inferay-chat-account-{pane_id}")),
     ];
     let entries = storage
-        .select(&["inferay-default-chat-settings", &fields[0].1, &fields[1].1])
+        .select(&[
+            "inferay-default-chat-settings",
+            agent_account::ACCOUNTS_KEY,
+            &fields[0].1,
+            &fields[1].1,
+            &fields[2].1,
+        ])
         .await?;
+    input["accounts"] = json!(agent_account::accounts_from(&entries));
     input["defaults"] = entries
         .get("inferay-default-chat-settings")
         .and_then(Value::as_str)
@@ -2908,8 +2923,15 @@ async fn handle_native_websocket_message(
                 .select(&[
                     &format!("inferay-chat-model-{pane_id}"),
                     &format!("inferay-chat-reasoning-{pane_id}"),
+                    &format!("inferay-chat-account-{pane_id}"),
                 ])
                 .await?;
+            if let Some(account) = settings
+                .get(&format!("inferay-chat-account-{pane_id}"))
+                .and_then(Value::as_str)
+            {
+                account.clone_into(&mut input.account);
+            }
             input.model = settings
                 .get(&format!("inferay-chat-model-{pane_id}"))
                 .and_then(Value::as_str)

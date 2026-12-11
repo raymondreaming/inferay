@@ -214,6 +214,7 @@ pub(super) async fn open(state: &ServerState, request: Request) -> ApiResult {
                     (
                         execution["model"].as_str(),
                         execution["reasoningLevel"].as_str(),
+                        "",
                     ),
                 )
                 .await

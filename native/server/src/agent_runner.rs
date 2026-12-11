@@ -504,6 +504,10 @@ pub async fn run_agent(
     }
 }
 
+fn claude_config_dir(run: &ProviderRun) -> Option<OsString> {
+    run.env.get(OsStr::new("CLAUDE_CONFIG_DIR")).cloned()
+}
+
 /// A Claude process kept between turns, as Claude Code keeps its terminal
 /// session: stdin stays open, so background tasks, monitors and wakeups can
 /// start turns of their own. Dropping it ends the process and its tasks.
@@ -517,6 +521,8 @@ pub(crate) struct LiveClaude {
     tracker: RuntimePidTracker,
     pid: u32,
     binary: PathBuf,
+    /// The account folder it signed in with, when not the default.
+    config_dir: Option<OsString>,
     cwd: PathBuf,
     model: Option<String>,
     reasoning_level: Option<String>,
@@ -590,6 +596,7 @@ impl LiveClaude {
             tracker: tracker.clone(),
             pid,
             binary: run.binary.to_owned(),
+            config_dir: claude_config_dir(run),
             cwd: run.invocation.cwd.clone(),
             model: run.invocation.model.clone(),
             reasoning_level: run.invocation.reasoning_level.clone(),
@@ -603,8 +610,10 @@ impl LiveClaude {
     }
 
     /// A turn can reuse this process only with the settings it started with.
-    pub(crate) fn serves(&self, binary: &Path, invocation: &CodexInvocationContext) -> bool {
-        self.binary == binary
+    pub(crate) fn serves(&self, run: &ProviderRun) -> bool {
+        let invocation = run.invocation;
+        self.binary == run.binary
+            && self.config_dir == claude_config_dir(run)
             && self.cwd == invocation.cwd
             && self.model == invocation.model
             && self.reasoning_level == invocation.reasoning_level

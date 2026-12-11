@@ -14,7 +14,7 @@ const DAYS: [&str; 7] = [
 ];
 
 fn provider_catalog(draft: &Value) -> inferay_core::provider_config::AgentDefinition {
-    let catalog = inferay_core::provider_config::renderer_catalog(&json!({}), &[]);
+    let catalog = inferay_core::provider_config::renderer_catalog(&json!({}), &[], &[]);
     if draft["execution"]["provider"] == "claude" {
         catalog.agents.claude
     } else {

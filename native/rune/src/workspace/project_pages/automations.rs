@@ -426,7 +426,7 @@ impl Workspace {
         let item = a.clone();
         let selected = state.selected.as_deref() == Some(&id) && state.screen == "detail";
         let execution = &definition["execution"];
-        let catalog = inferay_core::provider_config::renderer_catalog(&json!({}), &[]);
+        let catalog = inferay_core::provider_config::renderer_catalog(&json!({}), &[], &[]);
         let provider = if execution["provider"] == "claude" {
             catalog.agents.claude
         } else {

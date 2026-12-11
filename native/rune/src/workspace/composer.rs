@@ -77,7 +77,7 @@ impl Workspace {
     pub(crate) fn composer(&self, index: usize) -> El {
         let chat = &self.conversations[index];
         let catalog =
-            inferay_core::provider_config::renderer_catalog(&serde_json::Value::Null, &[]);
+            inferay_core::provider_config::renderer_catalog(&serde_json::Value::Null, &[], &[]);
         let definition = match chat.config.agent_kind {
             inferay_core::provider_config::WorkspaceAgentKind::Claude => catalog.agents.claude,
             inferay_core::provider_config::WorkspaceAgentKind::Agent => catalog.agents.agent,
@@ -557,7 +557,7 @@ impl Workspace {
     pub(crate) fn popup(&self, index: usize, name: &'static str) -> El {
         let config = &self.conversations[index].config;
         let catalog =
-            inferay_core::provider_config::renderer_catalog(&serde_json::Value::Null, &[]);
+            inferay_core::provider_config::renderer_catalog(&serde_json::Value::Null, &[], &[]);
         let definition = match config.agent_kind.as_str() {
             "claude" => catalog.agents.claude,
             "agent" => catalog.agents.agent,

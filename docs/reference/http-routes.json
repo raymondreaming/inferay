@@ -8,6 +8,7 @@
 		"/api/agent/state/initialize": ["POST"],
 		"/api/agent/state/workspace-action": ["POST"],
 		"/api/agents/account-status": ["GET"],
+		"/api/agents/accounts": ["GET", "POST"],
 		"/api/agents/mcp-action": ["POST"],
 		"/api/agents/mcp-status": ["GET"],
 		"/api/app-info": ["GET"],

@@ -49,3 +49,47 @@ fn models_show_under_their_short_names() {
     assert_eq!(model_label("claude", "claude-fable-5-2"), "Fable 5.2");
     assert_eq!(model_label("codex", "unknown-model"), "unknown-model");
 }
+
+#[test]
+fn chats_keep_only_listed_accounts_of_their_own_provider() {
+    let accounts = json!([
+        {"id": "claude-work", "kind": "claude", "name": "Work", "folder": "/tmp/work"},
+        {"id": "codex-home", "kind": "codex", "name": "Home", "folder": "/tmp/home"}
+    ]);
+    let account = |input: serde_json::Value| {
+        let mut input = input;
+        input["accounts"] = accounts.clone();
+        resolve(&input).account
+    };
+    assert_eq!(
+        account(json!({"agentKind": "claude", "account": "claude-work"})),
+        "claude-work"
+    );
+    assert_eq!(
+        account(json!({"agentKind": "codex", "account": "claude-work"})),
+        ""
+    );
+    assert_eq!(
+        account(json!({"agentKind": "claude", "account": "removed"})),
+        ""
+    );
+    assert_eq!(
+        resolve(&json!({"agentKind": "claude", "account": "claude-work"})).account,
+        "",
+        "an account nobody lists runs on the default"
+    );
+    let defaults = json!({"agentKind": "claude", "account": "claude-work"});
+    assert_eq!(
+        account(json!({"agentKind": "claude", "defaults": defaults})),
+        "claude-work"
+    );
+    assert_eq!(
+        account(json!({"agentKind": "claude", "account": "", "defaults": defaults})),
+        "",
+        "a chat that chose the default keeps it"
+    );
+    assert_eq!(
+        account(json!({"agentKind": "codex", "defaults": defaults})),
+        ""
+    );
+}
