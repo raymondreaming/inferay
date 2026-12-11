@@ -46,19 +46,6 @@ impl Workspace {
         (shell, canvas)
     }
 
-    /// Floating chrome (the sidebar preview and the New menu) in the top bar's
-    /// own look: solid in Dark, and the same see-through tint, frosted, over a
-    /// scene or desktop glass.
-    pub(crate) fn chrome(&self, el: El) -> El {
-        let alpha = match self.appearance {
-            Appearance::Dark => return el.fill(rgb(colors::SURFACE)),
-            Appearance::Glass => self.glass_opacity,
-            Appearance::Scene => self.scene_dim,
-        };
-        el.backdrop_blur(30.)
-            .fill(rgba((alpha.max(0.6) * 255.) as u32))
-    }
-
     fn root(&self) -> El {
         let (shell, canvas) = self.shell_colors();
         if self.project_picker
@@ -122,6 +109,7 @@ impl Workspace {
                     .on_hover_change(|s: &mut Workspace, inside, _| {
                         if inside {
                             s.sidebar_peek = true;
+                            s.new_menu = false;
                         }
                     }),
             );
@@ -299,6 +287,7 @@ impl Workspace {
                     .on_hover_change(|s: &mut Workspace, inside, _| {
                         if inside && !s.sidebar {
                             s.sidebar_peek = true;
+                            s.new_menu = false;
                         }
                     })
                     .on_press(|s: &mut Workspace| {
@@ -314,6 +303,7 @@ impl Workspace {
                     .on_hover_change(|s: &mut Workspace, inside, _| {
                         if inside {
                             s.new_menu = true;
+                            s.sidebar_peek = false;
                         }
                     })
                     .on_press(|s: &mut Workspace| s.new_menu = true),
@@ -339,8 +329,7 @@ impl Workspace {
                 s.new_project_repository = None;
             }
         };
-        let mut menu = self
-            .chrome(menu_surface())
+        let mut menu = menu_surface()
             .key("new-menu")
             .w(ui(if self.new_project_name.is_some() {
                 340.
@@ -517,27 +506,27 @@ impl Workspace {
         Some(menu)
     }
 
-    /// The closed sidebar's chats and repositories, floating over the chats in
-    /// the app's surface color until the pointer leaves it.
+    /// The closed sidebar's repositories and chats, floating over the chats in
+    /// the ⌘K palette's style until the pointer leaves it.
     fn sidebar_peek_view(&self) -> Option<El> {
         if self.sidebar || !self.sidebar_peek {
             return None;
         }
         Some(shadow_lg(border(
-            self.chrome(el())
-                .key("sidebar-peek")
+            el().key("sidebar-peek")
                 .pin(Some(ui(6.)), Some(0.), None, None)
                 .w(ui(self.sidebar_width))
                 .py(ui(4.))
                 .radius(ui(10.))
                 .clip_rounded(ui(10.))
+                .fill(rgb(colors::RAISED))
                 .on_hover_change(|s: &mut Workspace, inside, _| {
                     if !inside {
                         s.sidebar_peek = false;
                     }
                 })
                 .child(self.sidebar_view(true)),
-            colors::FILL_HOVER,
+            colors::FILL_STRONG,
         )))
     }
 
@@ -546,10 +535,17 @@ impl Workspace {
     fn sidebar_view(&self, peek: bool) -> El {
         let small = Ink::small();
         let viewport = rune::memo::layout_size("sidebar-scroll").map_or(0., |[_, h]| h);
-        let mut content = col()
-            .min_h(if peek { 0. } else { viewport })
-            .child(self.sidebar_search());
-        for name in ["Memory", "Automations"] {
+        let mut content = col().min_h(if peek { 0. } else { viewport });
+        // The preview carries only repositories and chats.
+        let pages: &[&'static str] = if peek {
+            &[]
+        } else {
+            &["Memory", "Automations"]
+        };
+        if !peek {
+            content = content.child(self.sidebar_search());
+        }
+        for &name in pages {
             let mut item = button("")
                 .key(format!("page-{name}"))
                 .label(name)
