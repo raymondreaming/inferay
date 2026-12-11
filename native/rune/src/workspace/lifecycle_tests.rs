@@ -331,7 +331,7 @@ fn enter_sends_follow_up_without_stopping_the_active_turn() {
     chat.commands = Some(commands);
     chat.run.is_loading = true;
     chat.input.set_content("follow up");
-    view.track_draft(0, false);
+    view.track_draft(0, true);
     assert!(view.conversations[0].input.submit_on_enter);
     let mut rt = crate::task::testing::view_runtime(view, (900., 700.));
     rt.frame(1. / 60.);
@@ -345,6 +345,31 @@ fn enter_sends_follow_up_without_stopping_the_active_turn() {
     assert!(chat.run.is_loading);
     assert!(chat.error.is_none(), "{:?}", chat.error);
     assert!(chat.input.content().is_empty());
+    // The sent message is not left behind as the chat's saved draft.
+    let backend = rt.state.backend.get().cloned().unwrap();
+    let key = format!(
+        "inferay-chat-input-{}",
+        rt.state.conversations[0].pane.clone().unwrap()
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let saved = RUNTIME
+            .block_on(backend.request(
+                reqwest::Method::GET,
+                &format!("/api/client-storage?key={key}"),
+                None,
+            ))
+            .unwrap();
+        if saved["entries"][&key] == "" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "saved draft is still {:?}",
+            saved["entries"][&key]
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }
 
 #[test]
@@ -377,4 +402,57 @@ fn refreshed_title_preserves_the_open_conversation() {
     let chat = &rt.state.conversations[0];
     assert_eq!(chat.pane.as_deref(), Some(pane.as_str()));
     assert_eq!(chat.input.content(), "unsent draft");
+}
+
+#[test]
+fn a_cleared_box_replaces_a_draft_left_by_an_earlier_run() {
+    let _serial = serial();
+    let profile = tempfile::tempdir().unwrap();
+    let workspace = AgentWorkspace::new("codex");
+    let serialized = serde_json::to_value(&workspace).unwrap();
+    let pane = serialized["groups"][0]["panes"][0]["id"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    std::fs::write(
+        profile.path().join("agent-state.json"),
+        serialized.to_string(),
+    )
+    .unwrap();
+    let backend = connected(profile.path());
+    let key = format!("inferay-chat-input-{pane}");
+    RUNTIME
+        .block_on(backend.request(
+            reqwest::Method::POST,
+            "/api/client-storage",
+            Some(serde_json::json!({"entries":{key.clone():"already sent"}})),
+        ))
+        .unwrap();
+    let mut view = Workspace::empty();
+    view.profile = profile.path().to_owned();
+    with_backend(&mut view, backend.clone());
+    // Draft saving never started: the chat connected before its services.
+    view.conversations[0].pane = Some(pane);
+    assert!(view.conversations[0].draft.is_none());
+    view.conversations[0].input.clear();
+    view.draft_changed(0);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let saved = RUNTIME
+            .block_on(backend.request(
+                reqwest::Method::GET,
+                &format!("/api/client-storage?key={key}"),
+                None,
+            ))
+            .unwrap();
+        if saved["entries"][&key] == "" {
+            break;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "still {:?}",
+            saved["entries"][&key]
+        );
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
 }

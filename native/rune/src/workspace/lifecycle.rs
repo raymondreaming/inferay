@@ -289,7 +289,18 @@ impl Workspace {
                 let _ = drafts.send(text);
             }
             Some(Draft::Saving { .. }) => {}
-            None => {}
+            // Saving starts when a chat connects, unless its services were not
+            // ready yet; start now, and write this text over whatever an
+            // earlier run left saved.
+            None => {
+                self.track_draft(index, false);
+                if let Some(Draft::Saving { drafts, previous }) =
+                    &mut self.conversations[index].draft
+                {
+                    previous.clone_from(&text);
+                    let _ = drafts.send(text);
+                }
+            }
         }
     }
 

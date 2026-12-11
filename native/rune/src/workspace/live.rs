@@ -351,6 +351,13 @@ impl Workspace {
         let sent_text = text.clone();
         let sent_images = chat.images.clone();
         let images = sent_images.clone();
+        // The box empties as the message leaves, and so does the saved draft,
+        // so a restart never offers a sent message again. A failed send puts
+        // the text back.
+        if !stop {
+            chat.input.clear();
+            chat.images.clear();
+        }
         chat.command_task = Some(crate::task::spawn(
             async move {
                 let message = if stop {
@@ -418,20 +425,20 @@ impl Workspace {
             move |view: &mut Workspace, result, tx| {
                 let chat = &mut view.conversations[index];
                 chat.sending = false;
-                let mut cleared = false;
+                let mut restored = false;
                 match result {
                     Ok(()) if !stop => {
-                        if chat.input.content() == sent_text {
-                            chat.input.clear();
-                            cleared = true;
-                        }
-                        chat.images.retain(|path| !sent_images.contains(path));
                         tx.scroll_to_bottom(super::conversation::transcript_key(index));
                     }
                     Ok(()) => {}
                     Err(error) => {
                         if started {
                             chat.run.submission_failed();
+                        }
+                        if !stop && chat.input.content().is_empty() && chat.images.is_empty() {
+                            chat.input.set_content(&sent_text);
+                            chat.images = sent_images;
+                            restored = true;
                         }
                         chat.error = Some(format!(
                             "Could not {}: {error:#}",
@@ -443,13 +450,14 @@ impl Workspace {
                         ))
                     }
                 }
-                // The sent text is no longer a draft: save the empty box, or the
-                // message would come back as a draft after a restart.
-                if cleared {
+                if restored {
                     view.draft_changed(index);
                 }
             },
         ));
+        if !stop {
+            self.draft_changed(index);
+        }
     }
 
     pub(crate) fn connect_chat(&mut self, index: usize) {
