@@ -219,42 +219,69 @@ impl Workspace {
             Some(Ok(text)) => {
                 let text = text.clone();
                 let ink = Ink::new(colors::DIFF_TEXT).mono().line(colors::DIFF_ROW);
+                // Long lines scroll sideways: the code is as wide as its longest
+                // line (monospace, about 0.62 em a character), or the pane.
+                let longest = text
+                    .lines
+                    .iter()
+                    .map(|line| line.chars().count())
+                    .max()
+                    .unwrap_or(0) as f32;
+                let pane = rune::memo::layout_size(&file_pane_key(index)).map_or(0., |[w, _]| w);
+                let width = (colors::DIFF_GUTTER + 24. + longest * colors::DIFF_TEXT * 0.62)
+                    .max(pane / crate::zoom::factor());
                 col()
-                    .key(file_lines_key(index))
-                    .focusable(true)
-                    .no_focus_ring()
+                    .key(format!("file-scroll-x-{index}"))
                     .grow(1.)
                     .min_h(0.)
                     .min_w(0.)
-                    .py(ui(6.))
-                    .scroll(ScrollSpec {
-                        stick_bottom: false,
-                    })
+                    .scroll_x()
                     .child(
                         col()
-                            .key(format!("file-rows-{index}"))
-                            .growth(GrowthSpec::default())
-                            .virtual_rows(
-                                text.lines.len(),
-                                ui(colors::DIFF_ROW),
-                                move |_: &Workspace, line| {
-                                    Cow::Owned(format!("file-{index}-line-{line}"))
-                                },
-                                move |_: &Workspace, line| {
-                                    row()
-                                        .key(format!("file-{index}-line-{line}"))
-                                        .w_full()
-                                        .h(ui(colors::DIFF_ROW))
-                                        .clip_rounded(0.)
-                                        .gap(ui(12.))
-                                        .pr(ui(12.))
-                                        .child(gutter(Some(line + 1), ink))
-                                        .child(code(
-                                            &text.lines[line],
-                                            text.styles.get(line).map_or(&[], Vec::as_slice),
-                                            ink,
-                                        ))
-                                },
+                            .w(ui(width))
+                            .key(format!("file-code-{index}"))
+                            .h_full()
+                            .child(
+                                col()
+                                    .key(file_lines_key(index))
+                                    .focusable(true)
+                                    .no_focus_ring()
+                                    .grow(1.)
+                                    .min_h(0.)
+                                    .min_w(0.)
+                                    .py(ui(6.))
+                                    .scroll(ScrollSpec {
+                                        stick_bottom: false,
+                                    })
+                                    .child(
+                                        col()
+                                            .key(format!("file-rows-{index}"))
+                                            .growth(GrowthSpec::default())
+                                            .virtual_rows(
+                                                text.lines.len(),
+                                                ui(colors::DIFF_ROW),
+                                                move |_: &Workspace, line| {
+                                                    Cow::Owned(format!("file-{index}-line-{line}"))
+                                                },
+                                                move |_: &Workspace, line| {
+                                                    row()
+                                                        .key(format!("file-{index}-line-{line}"))
+                                                        .w_full()
+                                                        .h(ui(colors::DIFF_ROW))
+                                                        .clip_rounded(0.)
+                                                        .gap(ui(12.))
+                                                        .pr(ui(12.))
+                                                        .child(gutter(Some(line + 1), ink))
+                                                        .child(code(
+                                                            &text.lines[line],
+                                                            text.styles
+                                                                .get(line)
+                                                                .map_or(&[], Vec::as_slice),
+                                                            ink,
+                                                        ))
+                                                },
+                                            ),
+                                    ),
                             ),
                     )
             }
