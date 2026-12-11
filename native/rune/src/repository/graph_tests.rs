@@ -428,3 +428,43 @@ fn hovering_stacked_branches_spreads_them_and_a_double_click_checks_one_out() {
         "leaving the stack folds it"
     );
 }
+
+#[test]
+fn a_worktree_branch_with_work_in_progress_shows_its_badge_at_that_work() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().canonicalize().unwrap();
+    init_repo(&root, "main");
+    std::fs::write(root.join("file.txt"), "base\n").unwrap();
+    git(&root, &["add", "."]);
+    git(&root, &["commit", "-m", "Base"]);
+    let elsewhere = tempfile::tempdir().unwrap();
+    let worktree = elsewhere.path().canonicalize().unwrap().join("side");
+    git(
+        &root,
+        &["worktree", "add", "-b", "side", worktree.to_str().unwrap()],
+    );
+    std::fs::write(worktree.join("file.txt"), "changed\n").unwrap();
+    let rt = loaded(&root);
+    let wip = repo(&rt)
+        .graph
+        .commits
+        .iter()
+        .find(|c| {
+            c.item_kind == GitGraphItemKind::WorktreeWip
+                && c.worktree_path.as_deref() == Some(worktree.to_str().unwrap())
+        })
+        .expect("the worktree's work in progress is in the graph")
+        .id
+        .clone();
+    let badge = rect(&rt, "branch-label-refs/heads/side").expect("side has a badge");
+    let row = rect(&rt, &format!("commit-{wip}")).expect("its work in progress has a row");
+    assert!(
+        badge[1] >= row[1] && badge[1] + badge[3] <= row[1] + row[3] + 0.5,
+        "the side badge sits on its work in progress: {badge:?} in {row:?}"
+    );
+    assert!(
+        rect(&rt, "branch-label-refs/heads/main").is_some(),
+        "the main checkout's branch stays on its commit"
+    );
+}

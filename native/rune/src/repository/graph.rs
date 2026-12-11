@@ -241,9 +241,42 @@ impl RepositoryView {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        let mut refs: Vec<_> = commit
-            .refs
-            .iter()
+        // A branch checked out in another worktree that has work in progress
+        // shows at that work, as a branch shows at its tip; the commit the
+        // work sits on lets it go.
+        let has_wip = |path: &str| {
+            path != self.path
+                && self.graph.commits.iter().any(|c| {
+                    c.item_kind == GitGraphItemKind::WorktreeWip
+                        && c.worktree_path.as_deref() == Some(path)
+                })
+        };
+        let own: Vec<&GitGraphRef> = if is_commit {
+            commit
+                .refs
+                .iter()
+                .filter(|r| !r.worktree_path.as_deref().is_some_and(has_wip))
+                .collect()
+        } else if let Some(path) = commit
+            .worktree_path
+            .as_deref()
+            .filter(|path| *path != self.path)
+        {
+            self.graph
+                .commits
+                .iter()
+                .filter(|c| c.item_kind == GitGraphItemKind::Commit && c.hash == commit.hash)
+                .flat_map(|c| c.refs.iter())
+                .filter(|r| {
+                    r.worktree_path.as_deref() == Some(path)
+                        && r.full_name.starts_with("refs/heads/")
+                })
+                .collect()
+        } else {
+            vec![]
+        };
+        let mut refs: Vec<_> = own
+            .into_iter()
             .filter(|r| !hidden.iter().any(|v| v.as_str() == Some(&r.full_name)))
             .collect();
         refs.sort_by_key(|r| {
@@ -251,9 +284,6 @@ impl RepositoryView {
                 .as_array()
                 .is_some_and(|pins| pins.iter().any(|v| v.as_str() == Some(&r.full_name)))
         });
-        if !is_commit {
-            refs.clear();
-        }
         let ghost: Option<GitGraphRef> = if refs.is_empty() && active && is_commit {
             commit
                 .navigation
