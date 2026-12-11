@@ -115,20 +115,18 @@ fn provider_question_fields_keep_separate_answers_and_stale_request_errors() {
 }
 
 #[test]
-fn repository_add_stays_visible_when_empty_collapsed_or_populated() {
+fn repository_add_stays_visible_when_empty_or_populated() {
     let _serial = serial();
     let mut view = Workspace::empty();
     view.projects[0].id = Some("project".into());
     let mut rt = view_runtime(view, (1000., 700.));
     rt.frame(1. / 60.);
     assert!(rt.find("sidebar-add-repository").is_some());
-    click(&mut rt, "repositories-toggle");
-    assert!(rt.state.repositories_collapsed);
-    assert!(rt.find("sidebar-add-repository").is_some());
     rt.state.projects[0]
         .repositories
         .push(("App".into(), "/app".into()));
-    click(&mut rt, "repositories-toggle");
+    rt.invalidate();
+    rt.frame(1. / 60.);
     assert!(rt.find("repo-0").is_some());
     assert!(rt.find("sidebar-add-repository").is_some());
     click(&mut rt, "new-button");

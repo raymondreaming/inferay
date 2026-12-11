@@ -282,7 +282,7 @@ impl Workspace {
                     .child(col().grow(1.).min_w(0.).child(state.field("search")))
                     .child(
                         action("import-memory", "Add files")
-                            .on_press_tx(|s: &mut Workspace, tx| s.pick_project_files(false, tx)),
+                            .on_press_tx(|s: &mut Workspace, tx| s.pick_project_files(tx)),
                     )
                     .child(
                         action("new-memory-note", "New note").on_press(|s: &mut Workspace| {
@@ -408,9 +408,7 @@ impl Workspace {
                     (s.project_pages.zoom * (1. + event.dy * 0.002)).clamp(0.2, 3.);
                 true
             })
-            .on_drop_files(|s: &mut Workspace, paths, _| {
-                s.import_project_paths(paths.to_vec(), false)
-            })
+            .on_drop_files(|s: &mut Workspace, paths, _| s.import_project_paths(paths.to_vec()))
             .child(
                 rune::canvas(shape)
                     .pin(Some(0.), Some(0.), Some(0.), Some(0.))
@@ -562,5 +560,59 @@ impl Workspace {
             );
         }
         detail
+    }
+}
+
+impl Workspace {
+    pub(super) fn pick_project_files(&mut self, tx: &mut Tx) {
+        if self.project_pages.task.is_some() {
+            return;
+        }
+        let project = self.project_pages.project.clone();
+        let _ = tx;
+        crate::platform::prompt_for_paths(
+            crate::platform::PathPrompt {
+                files: true,
+                directories: false,
+                multiple: true,
+                prompt: Some("Add to memory"),
+            },
+            move |s: &mut Workspace, paths, _| {
+                if let Some(paths) = paths
+                    && s.project_pages.project == project
+                {
+                    s.import_project_paths(paths);
+                }
+            },
+        );
+    }
+    pub(super) fn import_project_paths(&mut self, paths: Vec<std::path::PathBuf>) {
+        if self.project_pages.task.is_some() {
+            return;
+        }
+        self.project_pages.mutating = true;
+        let project = self.project_pages.project.clone();
+        let request_project = project.clone();
+        let backend = self.backend.clone();
+        let profile = self.profile.clone();
+        self.project_pages.task = Some(crate::task::spawn(
+            async move {
+                let backend = backend
+                    .get_or_try_init(|| crate::backend::Backend::connect(profile))
+                    .await?;
+                backend.import_project_files(&project, paths).await
+            },
+            move |s: &mut Workspace, result, _| {
+                if s.project_pages.project != request_project {
+                    return;
+                }
+                s.project_pages.task = None;
+                s.project_pages.mutating = false;
+                match result {
+                    Ok(()) => s.reload_project_page(),
+                    Err(e) => s.project_pages.error = Some(e.to_string()),
+                }
+            },
+        ));
     }
 }
