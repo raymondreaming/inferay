@@ -22,6 +22,8 @@ pub struct Project {
 pub struct Session {
     pub default_config: inferay_core::provider_config::ProviderSettings,
     pub accounts: Vec<inferay_core::provider_config::ProviderAccount>,
+    /// Each project's account for new chats, by project id.
+    pub project_accounts: HashMap<String, String>,
     pub projects: Vec<Project>,
     pub closed_projects: std::collections::HashSet<String>,
     pub closed_repositories: HashMap<String, std::collections::HashSet<String>>,
@@ -232,6 +234,10 @@ pub fn load(root: &Path) -> Result<Session> {
             .map(|v| serde_json::from_str(&v))
             .transpose()?
             .unwrap_or_default();
+    let project_accounts: HashMap<String, String> = value("inferay-project-accounts")?
+        .map(|v| serde_json::from_str(&v))
+        .transpose()?
+        .unwrap_or_default();
     let mut drafts = HashMap::new();
     let mut chat_settings = HashMap::new();
     for pane in workspace.panes() {
@@ -256,6 +262,7 @@ pub fn load(root: &Path) -> Result<Session> {
             &serde_json::json!({"defaults":defaults, "accounts":accounts}),
         ),
         accounts,
+        project_accounts,
         sidebar_width: inferay_presentation::appearance::sidebar_resize(
             &serde_json::json!({"stored": value("main-sidebar-width")?}),
         )

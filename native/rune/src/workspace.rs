@@ -131,6 +131,8 @@ pub struct Workspace {
     pub(crate) default_config: inferay_core::provider_config::ProviderSettings,
     /// Added provider accounts; each provider's default account is implicit.
     pub(crate) accounts: Vec<inferay_core::provider_config::ProviderAccount>,
+    /// The account each project's new chats start on, by project id.
+    pub(crate) project_accounts: HashMap<String, String>,
     pub(crate) projects: Vec<Project>,
     pub(crate) closed_projects: HashSet<String>,
     pub(crate) closed_repositories: HashMap<String, HashSet<String>>,
@@ -253,6 +255,7 @@ impl Workspace {
             backend: Default::default(),
             default_config: inferay_core::provider_config::resolve(&serde_json::json!({})),
             accounts: vec![],
+            project_accounts: HashMap::new(),
             projects: vec![Project {
                 id: None,
                 name: "Loading workspace…".into(),
@@ -340,6 +343,7 @@ impl Workspace {
         self.closed_repositories = session.closed_repositories;
         self.default_config = session.default_config;
         self.accounts = session.accounts;
+        self.project_accounts = session.project_accounts;
         self.sidebar = !session.sidebar_collapsed;
         self.sidebar_width = session.sidebar_width;
         self.zoom = session.zoom;
@@ -386,7 +390,7 @@ impl Workspace {
                 self.conversations.push(Conversation::new(
                     project,
                     TextInput::new(),
-                    self.default_config.clone(),
+                    self.chat_config(project),
                 ));
             }
         }
@@ -1051,11 +1055,31 @@ impl Workspace {
         self.conversations[self.selected].input.focus();
     }
 
+    /// What a new chat in `project` starts on: the account chosen for that
+    /// project, with its provider, or the defaults when it has none.
+    pub(crate) fn chat_config(
+        &self,
+        project: usize,
+    ) -> inferay_core::provider_config::ProviderSettings {
+        let account = self.projects[project]
+            .id
+            .as_ref()
+            .and_then(|id| self.project_accounts.get(id))
+            .and_then(|id| self.accounts.iter().find(|account| &account.id == id));
+        match account {
+            Some(account) => inferay_core::provider_config::resolve(&serde_json::json!({
+                "agentKind": account.kind, "account": account.id,
+                "accounts": self.accounts, "defaults": self.default_config
+            })),
+            None => self.default_config.clone(),
+        }
+    }
+
     pub(crate) fn add_chat(&mut self) {
         self.conversations.push(Conversation::new(
             self.project,
             TextInput::new(),
-            self.default_config.clone(),
+            self.chat_config(self.project),
         ));
         self.selected = self.conversations.len() - 1;
         self.projects[self.project].selected = self.selected;

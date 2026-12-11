@@ -44,7 +44,9 @@ impl Workspace {
                 "about" => self.about_settings(data),
                 "appearance" => self.appearance_settings(),
                 "agents" => self.agent_settings(data),
-                "accounts" => self.account_settings(data),
+                "accounts" => col()
+                    .child(self.account_settings(data))
+                    .child(self.project_account_settings()),
                 "workspace" => self.folder_settings(data),
                 "mcp" => self.mcp_settings(data),
                 "github" => self.github_settings(data),
@@ -267,7 +269,29 @@ impl Workspace {
                         .child(text(
                             Ink::new(11.).hex(crate::colors::INK_FAINT),
                             tilde(account["folder"].as_str().unwrap_or("")),
-                        )),
+                        ))
+                        .child({
+                            // Which projects start their chats on this account.
+                            let used: Vec<&str> = self
+                                .projects
+                                .iter()
+                                .filter(|project| {
+                                    project.id.as_ref().is_some_and(|project| {
+                                        self.project_accounts.get(project).map(String::as_str)
+                                            == account["id"].as_str().filter(|id| !id.is_empty())
+                                    })
+                                })
+                                .map(|project| project.name.as_str())
+                                .collect();
+                            if used.is_empty() {
+                                col()
+                            } else {
+                                text(
+                                    Ink::new(11.).hex((crate::colors::ACCENT << 8) | 0xff),
+                                    format!("Used by {}", used.join(", ")),
+                                )
+                            }
+                        }),
                 );
             let action = move |action: &'static str| {
                 let body = json!({"action": action, "kind": kind, "id": id});
@@ -684,5 +708,89 @@ impl Workspace {
                 }
             }
         });
+    }
+
+    /// Which account each project's new chats start on.
+    fn project_account_settings(&self) -> El {
+        let mut card = section(
+            "Accounts by project",
+            "New chats in a project start on the account chosen for it. Any chat can still switch from the provider menu in its message box.",
+        );
+        let label = |id: Option<&String>| {
+            id.and_then(|id| self.accounts.iter().find(|account| &account.id == id))
+                .map_or_else(
+                    || "Default".to_owned(),
+                    |account| {
+                        let provider = match account.kind.as_str() {
+                            "codex" => "Codex",
+                            _ => "Claude",
+                        };
+                        format!("{provider} · {}", account.name)
+                    },
+                )
+        };
+        for project in &self.projects {
+            let Some(id) = project.id.clone() else {
+                continue;
+            };
+            let current = self.project_accounts.get(&id);
+            let toggle = id.clone();
+            let mut anchor = el().child(
+                button(&label(current))
+                    .key(format!("project-account-{id}"))
+                    .child(icon(&icons::CHEVRON_DOWN))
+                    .on_press(move |s: &mut Workspace| {
+                        let menu = &mut s.settings_state.project_menu;
+                        *menu = (menu.as_deref() != Some(&toggle)).then(|| toggle.clone());
+                    }),
+            );
+            if self.settings_state.project_menu.as_deref() == Some(id.as_str()) {
+                let mut menu = crate::ui::menu_surface()
+                    .key(format!("project-account-menu-{id}"))
+                    .pin(None, Some(ui(30.)), Some(0.), None)
+                    .w(ui(240.))
+                    .modal(true, |s: &mut Workspace| {
+                        s.settings_state.project_menu = None
+                    });
+                let choices =
+                    std::iter::once(None).chain(self.accounts.iter().map(|a| Some(&a.id)));
+                for choice in choices {
+                    let (project, account) = (id.clone(), choice.cloned());
+                    menu = menu.child(
+                        selected(
+                            format!(
+                                "project-account-{id}-{}",
+                                choice.map_or("default", String::as_str)
+                            ),
+                            &label(choice),
+                            choice == current,
+                        )
+                        .w_full()
+                        .on_press(move |s: &mut Workspace| {
+                            s.set_project_account(project.clone(), account.clone())
+                        }),
+                    );
+                }
+                anchor = anchor.child(menu);
+            }
+            card = card.child(setting_row(project.name.clone()).child(anchor));
+        }
+        card
+    }
+
+    /// Chooses the account `project`'s new chats start on; `None` returns it
+    /// to the defaults.
+    pub(crate) fn set_project_account(&mut self, project: String, account: Option<String>) {
+        self.settings_state.project_menu = None;
+        match account {
+            Some(account) => self.project_accounts.insert(project, account),
+            None => self.project_accounts.remove(&project),
+        };
+        let saved = serde_json::to_string(&self.project_accounts).unwrap_or_default();
+        self.save_settings(
+            Method::POST,
+            "/api/client-storage".into(),
+            json!({"entries": {"inferay-project-accounts": saved}}),
+        );
     }
 }

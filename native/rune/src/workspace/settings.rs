@@ -97,6 +97,8 @@ pub(crate) struct State {
     poll: Option<Task>,
     mutation: Option<Task>,
     menu: Option<&'static str>,
+    /// The project whose account menu is open.
+    project_menu: Option<String>,
     /// The provider an added account signs in to.
     account_kind: &'static str,
     skill: Option<String>,
@@ -144,6 +146,7 @@ impl State {
             poll: None,
             mutation: None,
             menu: None,
+            project_menu: None,
             account_kind: "claude",
             skill: None,
             delete_skill: false,

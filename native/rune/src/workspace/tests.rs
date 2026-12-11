@@ -508,3 +508,37 @@ fn titlebar_hover_menus_close_when_the_pointer_leaves_without_entering_them() {
         "the menu stays while the pointer is on it"
     );
 }
+
+#[test]
+fn a_projects_new_chats_start_on_the_account_chosen_for_it() {
+    let _serial = serial();
+    let mut view = Workspace::empty();
+    view.projects[0].id = Some("aivre".into());
+    view.projects[0].name = "Aivre".into();
+    view.accounts = vec![inferay_core::provider_config::ProviderAccount {
+        id: "claude-aivre".into(),
+        kind: inferay_core::provider_config::WorkspaceAgentKind::Claude,
+        name: "Aivre".into(),
+        folder: "/tmp/claude-aivre".into(),
+    }];
+    view.settings = true;
+    view.settings_page("agents");
+    let mut rt = view_runtime(view, (1200., 1400.));
+    rt.update(|s, _| s.set_project_account("aivre".into(), Some("claude-aivre".into())));
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.project_accounts.get("aivre").map(String::as_str),
+        Some("claude-aivre")
+    );
+    rt.update(|s, _| s.add_chat());
+    let config = &rt.state.conversations.last().unwrap().config;
+    assert_eq!(config.agent_kind.as_str(), "claude");
+    assert_eq!(
+        config.account, "claude-aivre",
+        "the new chat starts on the project's account"
+    );
+    // Back to the defaults: new chats follow the New chats settings again.
+    rt.update(|s, _| s.set_project_account("aivre".into(), None));
+    rt.update(|s, _| s.add_chat());
+    assert_eq!(rt.state.conversations.last().unwrap().config.account, "");
+}
