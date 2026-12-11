@@ -337,12 +337,16 @@ impl Workspace {
                 180.
             }))
             .anchored("new-button", rune::Side::Bottom, rune::Align::Start, ui(8.))
-            .modal(true, close)
             .on_hover_change(|s: &mut Workspace, inside, _| {
                 if !inside && s.new_project_name.is_none() {
                     s.new_menu = false;
                 }
             });
+        // Only the project form holds the pointer; the hover menu must let the
+        // sidebar button beside it take hover.
+        if self.new_project_name.is_some() {
+            menu = menu.modal(true, close);
+        }
         if let Some(name) = &self.new_project_name {
             let field = input::field(name, "new-project-name", |s: &mut Workspace| {
                 s.new_project_name.as_mut().expect("new project name")
@@ -569,7 +573,7 @@ impl Workspace {
                     .on_press_tx(move |s: &mut Workspace, tx| s.open_project_page(name, tx)),
             );
         }
-        content = content.child(
+        content = content.children((!peek).then(|| {
             row()
                 .key("repositories-header")
                 .h(ui(32.))
@@ -595,24 +599,50 @@ impl Workspace {
                         .px(ui(7.))
                         .child(icon(&icons::PLUS))
                         .on_press_tx(|s: &mut Workspace, tx| s.edit_repository(None, tx)),
-                ),
-        );
+                )
+        }));
         for (i, (name, path)) in self.projects[self.project].repositories.iter().enumerate() {
             if !self.repository_is_open(path) {
                 continue;
             }
             let selected_path = path.clone();
             let removed_path = path.clone();
-            let mut entry = button("")
-                .key(format!("repo-{i}"))
+            let key = format!("repo-{i}");
+            // A repository row behaves as a chat row: one hover over the whole
+            // row, the close button inside it.
+            let selected = self.repository && self.repository_view.as_deref() == Some(path);
+            let mut entry = row()
+                .key(key.clone())
+                .role("button")
                 .label(format!("{name}: {path}"))
-                .h(ui(32.))
-                .grow(1.)
-                .min_w(0.)
-                .pl(ui(12.))
+                .items_center()
                 .gap(ui(8.))
+                .px(ui(9.))
+                .h(ui(if peek { 28. } else { 32. }))
+                .mb(ui(if peek { 1. } else { 3. }))
+                .radius(ui(6.))
+                .border(
+                    1.,
+                    if selected {
+                        rgba(crate::colors::STROKE)
+                    } else {
+                        rgba(0)
+                    },
+                )
+                .border_layout()
+                .cursor(rune::Cursor::Pointer)
                 .child(icon_sized(&icons::GIT_BRANCH, 13.))
                 .child(small.line_text(name.clone()).grow(1.).min_w(0.));
+            entry = if selected {
+                crate::ui::swap_fill(
+                    entry,
+                    &key,
+                    Some(rgba(crate::colors::FILL_SELECTED)),
+                    rgba(crate::colors::FILL_HOVER),
+                )
+            } else {
+                entry.hover(rgba(crate::colors::FILL_HOVER))
+            };
             if let Some(stats) = self.repository_stats.get(path) {
                 entry = entry
                     .child(
@@ -627,11 +657,7 @@ impl Workspace {
                     );
             }
             content = content.child(
-                row()
-                    .items_center()
-                    .child(entry.on_press_tx(move |s: &mut Workspace, tx| {
-                        s.show_graph(Some(selected_path.clone()), tx);
-                    }))
+                entry
                     .child(
                         button("")
                             .key(format!("remove-repository-{i}"))
@@ -642,10 +668,17 @@ impl Workspace {
                             .on_press(move |s: &mut Workspace| {
                                 s.close_repository(removed_path.clone())
                             }),
-                    ),
+                    )
+                    .on_press_tx(move |s: &mut Workspace, tx| {
+                        s.show_graph(Some(selected_path.clone()), tx);
+                    }),
             );
         }
-        content = content.child(el().h(ui(1.)).fill(rgba(crate::colors::STROKE)).my(ui(14.)));
+        content = content.child(
+            el().h(ui(1.))
+                .fill(rgba(crate::colors::STROKE))
+                .my(ui(if peek { 6. } else { 14. })),
+        );
         for (i, chat) in self.conversations.iter().enumerate() {
             if chat.closed || chat.project != self.project {
                 continue;
@@ -658,9 +691,9 @@ impl Workspace {
                 .items_center()
                 .gap(ui(8.))
                 .px(ui(9.))
-                .min_h(ui(36.))
-                .py(ui(8.))
-                .mb(ui(3.))
+                .min_h(ui(if peek { 30. } else { 36. }))
+                .py(ui(if peek { 5. } else { 8. }))
+                .mb(ui(if peek { 1. } else { 3. }))
                 .radius(ui(6.))
                 .border(
                     1.,
