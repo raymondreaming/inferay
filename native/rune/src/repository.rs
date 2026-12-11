@@ -3,7 +3,7 @@ mod branches;
 mod changes;
 mod diff;
 mod diff_cache;
-mod diff_view;
+pub(crate) mod diff_view;
 mod graph;
 mod graph_images;
 mod keyboard;

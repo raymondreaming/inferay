@@ -1607,12 +1607,24 @@ fn unix_millis() -> u64 {
 }
 
 async fn search_files(state: &ServerState, request: Request) -> ApiResult {
-    let cwds = match query_value(&request, "cwd").filter(|cwd| !cwd.is_empty()) {
-        Some(cwd) => vec![cwd],
-        None => state
+    // Several `cwd` parameters search those repositories together.
+    let requested: Vec<String> = request
+        .uri()
+        .query()
+        .map(|query| {
+            url::form_urlencoded::parse(query.as_bytes())
+                .filter(|(name, value)| name == "cwd" && !value.is_empty())
+                .map(|(_, value)| value.into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    let cwds = if requested.is_empty() {
+        state
             .active_cwds()
             .await
-            .unwrap_or_else(|_| vec![project_root_cwd(state)]),
+            .unwrap_or_else(|_| vec![project_root_cwd(state)])
+    } else {
+        requested
     };
     let invalid_directory = |_| api_error(StatusCode::BAD_REQUEST, "Invalid directory");
     let cwds = cwds
@@ -1634,12 +1646,14 @@ async fn search_files(state: &ServerState, request: Request) -> ApiResult {
         .into_iter()
         .collect::<Result<Vec<_>, _>>()
         .map_err(invalid_directory)?;
-    // Round-robin across repositories so one large repository cannot hide the others.
+    // Round-robin across repositories so one large repository cannot hide the
+    // others, then let the best matches lead; without a query every score ties.
     let rows = per_cwd.iter().map(Vec::len).max().unwrap_or(0);
-    let results = (0..rows)
+    let mut results = (0..rows)
         .flat_map(|row| per_cwd.iter().filter_map(move |entries| entries.get(row)))
-        .take(limit)
         .collect::<Vec<_>>();
+    results.sort_by_key(|entry| std::cmp::Reverse(entry.score));
+    results.truncate(limit);
     Ok(json!({"results":results}))
 }
 

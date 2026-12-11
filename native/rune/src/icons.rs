@@ -150,7 +150,7 @@ pub static X: Icon = Icon {
     view: 24.0,
     body: include_str!("../assets/icons/X.svg"),
 };
-/// Provider marks keep their own colors; see `ui::icon_sized`.
+/// Provider marks keep their own colors; see `is_artwork`.
 pub static CODEX: Icon = Icon {
     name: "codex",
     view: 37.0,
@@ -176,3 +176,123 @@ pub static TREE: Icon = Icon {
     view: 24.0,
     body: include_str!("../assets/icons/Tree.svg"),
 };
+
+macro_rules! file_types {
+    ($($glyph:ident = $file:literal),* $(,)?) => {
+        $(static $glyph: Icon = Icon::svg(
+            $file,
+            include_str!(concat!("../assets/icons/files/", $file, ".svg")),
+        );)*
+        static FILE_TYPES: &[&Icon] = &[$(&$glyph),*];
+    };
+}
+
+// Material Icon Theme's file-type badges; see NOTICE.
+file_types! {
+    TYPESCRIPT = "typescript",
+    REACT_TS = "react_ts",
+    REACT = "react",
+    JAVASCRIPT = "javascript",
+    RUST = "rust",
+    SWIFT = "swift",
+    PYTHON = "python",
+    GO = "go",
+    JSON = "json",
+    MARKDOWN = "markdown",
+    CSS = "css",
+    HTML = "html",
+    YAML = "yaml",
+    TOML = "toml",
+    TEST_TS = "test-ts",
+    TEST_JS = "test-js",
+    IMAGE = "image",
+    CONSOLE = "console",
+    LOCK = "lock",
+    FILE = "file",
+    FOLDER_TYPE = "folder",
+}
+
+/// Brand and file-type artwork that draws in its own colors instead of the
+/// interface ink.
+pub fn is_artwork(glyph: &Icon) -> bool {
+    [&CLAUDE, &CODEX]
+        .into_iter()
+        .chain(FILE_TYPES.iter().copied())
+        .any(|artwork| std::ptr::eq(artwork, glyph))
+}
+
+/// The file-type icon for a file name or path; a trailing `/` names a folder.
+pub fn file_icon(name: &str) -> &'static Icon {
+    if name.ends_with('/') {
+        return &FOLDER_TYPE;
+    }
+    let name = name.rsplit('/').next().unwrap_or(name).to_ascii_lowercase();
+    let extension = name.rsplit_once('.').map_or("", |(_, extension)| extension);
+    let test = name.contains(".test.") || name.contains(".spec.");
+    if name.ends_with(".lock")
+        || name.ends_with(".lockb")
+        || name == "package-lock.json"
+        || name == "pnpm-lock.yaml"
+    {
+        return &LOCK;
+    }
+    match extension {
+        "ts" | "tsx" | "mts" | "cts" if test => &TEST_TS,
+        "js" | "jsx" | "mjs" | "cjs" if test => &TEST_JS,
+        "ts" | "mts" | "cts" => &TYPESCRIPT,
+        "tsx" => &REACT_TS,
+        "jsx" => &REACT,
+        "js" | "mjs" | "cjs" => &JAVASCRIPT,
+        "rs" => &RUST,
+        "swift" => &SWIFT,
+        "py" => &PYTHON,
+        "go" => &GO,
+        "json" | "jsonc" | "json5" => &JSON,
+        "md" | "mdx" | "markdown" => &MARKDOWN,
+        "css" | "scss" | "sass" | "less" => &CSS,
+        "html" | "htm" => &HTML,
+        "yml" | "yaml" => &YAML,
+        "toml" => &TOML,
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "svg" | "ico" | "bmp" | "avif" => &IMAGE,
+        "sh" | "bash" | "zsh" | "fish" => &CONSOLE,
+        _ => &FILE,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn file_names_map_to_their_type_badges() {
+        for (name, icon) in [
+            ("src/main.rs", "rust"),
+            ("App.tsx", "react_ts"),
+            ("index.ts", "typescript"),
+            ("button.test.tsx", "test-ts"),
+            ("util.spec.js", "test-js"),
+            ("Cargo.lock", "lock"),
+            ("package-lock.json", "lock"),
+            ("package.json", "json"),
+            ("README.md", "markdown"),
+            ("ci.yml", "yaml"),
+            ("Cargo.toml", "toml"),
+            ("logo.PNG", "image"),
+            ("install.sh", "console"),
+            ("Makefile", "file"),
+            ("src/", "folder"),
+        ] {
+            assert_eq!(file_icon(name).name, icon, "{name}");
+        }
+    }
+
+    #[test]
+    fn badges_and_marks_keep_their_colors_but_interface_icons_do_not() {
+        assert!(is_artwork(file_icon("main.rs")));
+        assert!(is_artwork(&CLAUDE));
+        assert!(!is_artwork(&SEARCH));
+        for glyph in FILE_TYPES {
+            assert!(glyph.view_box().is_some(), "{}", glyph.name);
+        }
+    }
+}

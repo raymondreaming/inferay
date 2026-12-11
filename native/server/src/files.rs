@@ -23,6 +23,11 @@ pub(super) struct ProjectFileEntry {
     path: String,
     is_dir: bool,
     cwd: String,
+    /// Characters of `path` the query matched, for highlighting.
+    positions: Vec<usize>,
+    #[serde(skip)]
+    #[ts(skip)]
+    pub(super) score: i64,
 }
 
 impl ServerState {
@@ -170,14 +175,25 @@ fn search_results(
     limit: usize,
 ) -> Vec<ProjectFileEntry> {
     let mut seen = HashSet::new();
-    paths
-        .filter(|path| {
-            !path.is_empty()
-                && (query.is_empty() || path.to_lowercase().contains(query))
-                && seen.insert(path.clone())
-        })
-        .take(limit)
-        .map(|path| ProjectFileEntry {
+    let matches = paths
+        .filter(|path| !path.is_empty() && seen.insert(path.clone()))
+        .filter_map(|path| {
+            score_path(query, &path).map(|(score, positions)| (score, positions, path))
+        });
+    let hits: Vec<_> = if query.trim().is_empty() {
+        matches.take(limit).collect()
+    } else {
+        let mut all: Vec<_> = matches.collect();
+        all.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then(a.2.len().cmp(&b.2.len()))
+                .then(a.2.cmp(&b.2))
+        });
+        all.truncate(limit);
+        all
+    };
+    hits.into_iter()
+        .map(|(score, positions, path)| ProjectFileEntry {
             name: Path::new(&path)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
@@ -185,8 +201,68 @@ fn search_results(
             path,
             is_dir: false,
             cwd: cwd.to_owned(),
+            positions,
+            score,
         })
         .collect()
+}
+
+fn fold(c: char) -> char {
+    c.to_lowercase().next().unwrap_or(c)
+}
+
+/// MonoCode's sequential fuzzy match: every query character in order, with
+/// bonuses for consecutive runs, word starts and camelCase humps, and a
+/// penalty for every character the query skipped.
+fn fuzzy_token(token: &[char], text: &[char]) -> Option<(i64, Vec<usize>)> {
+    let mut positions = Vec::with_capacity(token.len());
+    let (mut score, mut run) = (0, 0);
+    for (i, &c) in text.iter().enumerate() {
+        let Some(&wanted) = token.get(positions.len()) else {
+            break;
+        };
+        if fold(c) != wanted {
+            run = 0;
+            continue;
+        }
+        run += 1;
+        score += 1 + run * 4;
+        if i == 0 || matches!(text[i - 1], '/' | '\\' | '-' | '_' | '.' | ' ') {
+            score += 14;
+        } else if c.is_uppercase() && !text[i - 1].is_uppercase() {
+            score += 10;
+        }
+        positions.push(i);
+    }
+    (positions.len() == token.len()).then(|| (score - (text.len() - token.len()) as i64, positions))
+}
+
+/// Every whitespace-separated query word must match on its own.
+fn fuzzy(query: &str, text: &[char]) -> Option<(i64, Vec<usize>)> {
+    let (mut score, mut positions) = (0, vec![]);
+    for token in query.split_whitespace() {
+        let token: Vec<char> = token.chars().map(fold).collect();
+        let (hit, at) = fuzzy_token(&token, text)?;
+        score += hit;
+        positions.extend(at);
+    }
+    positions.sort_unstable();
+    positions.dedup();
+    Some((score, positions))
+}
+
+/// A match in the file name outranks one that needs the folders; positions
+/// index the characters of `path`.
+pub(super) fn score_path(query: &str, path: &str) -> Option<(i64, Vec<usize>)> {
+    let chars: Vec<char> = path.chars().collect();
+    let name = chars.iter().rposition(|&c| c == '/').map_or(0, |i| i + 1);
+    if let Some((score, positions)) = fuzzy(query, &chars[name..]) {
+        return Some((
+            score + 400,
+            positions.into_iter().map(|i| i + name).collect(),
+        ));
+    }
+    fuzzy(query, &chars)
 }
 
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -517,6 +593,38 @@ pub(super) async fn image_thumbnail(path: PathBuf) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod directory_tests {
     use super::*;
+
+    #[test]
+    fn file_search_ranks_subsequence_matches_by_name_first() {
+        let paths = [
+            "docs/quick-open.md",
+            "src/workspace/quick_open.rs",
+            "src/quiet/OpenPanel.tsx",
+            "README.md",
+            "qo/notes.txt",
+        ]
+        .map(str::to_owned);
+        let ranked = search_results(paths.clone().into_iter(), "/repo", "qopen", 10);
+        let order: Vec<_> = ranked.iter().map(|entry| entry.path.as_str()).collect();
+        assert_eq!(
+            order,
+            [
+                "docs/quick-open.md",
+                "src/workspace/quick_open.rs",
+                "src/quiet/OpenPanel.tsx"
+            ]
+        );
+        assert_eq!(ranked[1].positions, [14, 20, 21, 22, 23]);
+        assert_eq!(
+            search_results(paths.clone().into_iter(), "/repo", "panel tsx", 10)[0].path,
+            "src/quiet/OpenPanel.tsx"
+        );
+        // A folder-only match still counts, below any file-name match.
+        let folder = search_results(paths.clone().into_iter(), "/repo", "qonotes", 10);
+        assert_eq!(folder[0].path, "qo/notes.txt");
+        assert_eq!(folder[0].positions, [0, 1, 3, 4, 5, 6, 7]);
+        assert_eq!(search_results(paths.into_iter(), "/repo", "", 2).len(), 2);
+    }
 
     #[test]
     fn discovery_preserves_ranking_pruning_and_unique_results() {

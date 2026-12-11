@@ -205,6 +205,7 @@ impl FileList {
         };
         file_row = file_row
             .child(icon_sized(glyph, 12.).color(rgb(tint)))
+            .child(icon_sized(icons::file_icon(path), 14.))
             .child(name)
             .child(label(
                 ink.color(rgb(colors::ADDED)),

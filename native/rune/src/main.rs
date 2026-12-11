@@ -41,6 +41,12 @@ fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
     } else if chord("mod+b").matches_tx(event, tx) {
         s.sidebar = !s.sidebar;
         s.persist_workspace_preferences(None);
+    } else if chord("mod+k").matches_tx(event, tx) {
+        if s.quick_open.is_some() {
+            s.close_quick_open();
+        } else {
+            s.open_quick_open(tx);
+        }
     } else if chord("mod+,").matches_tx(event, tx) {
         s.set_settings(!s.settings);
     } else if chord("mod+=").matches_tx(event, tx) || chord("mod+plus").matches_tx(event, tx) {

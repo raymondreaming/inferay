@@ -2,11 +2,13 @@ mod attachments;
 mod completions;
 mod composer;
 mod conversation;
+mod file_pane;
 mod grid;
 mod lifecycle;
 mod live;
 mod project_pages;
 mod proposals;
+mod quick_open;
 mod settings;
 mod shell;
 
@@ -144,6 +146,9 @@ pub struct Workspace {
         Option<tokio::sync::mpsc::UnboundedSender<lifecycle::PreferenceSave>>,
     pub(crate) preference_task: Option<Task>,
     pub(crate) conversations: Vec<Conversation>,
+    /// Files open as panes beside the chats, in every project.
+    pub(crate) files: Vec<file_pane::FilePane>,
+    pub(crate) quick_open: Option<quick_open::Palette>,
     pub(crate) selected: usize,
     pub(crate) project: usize,
     pub(crate) sidebar: bool,
@@ -271,6 +276,8 @@ impl Workspace {
                 TextInput::new(),
                 inferay_core::provider_config::resolve(&serde_json::json!({})),
             )],
+            files: vec![],
+            quick_open: None,
             selected: 0,
             project: 0,
             sidebar: true,
@@ -376,6 +383,7 @@ impl Workspace {
                 ));
             }
         }
+        self.restore_file_panes();
         self.status.clear();
         if let Some(index) = self
             .projects
@@ -452,6 +460,8 @@ impl Workspace {
             self.open_repository(path);
         }
         self.refresh_repository_stats();
+        self.quick_open = None;
+        self.load_files();
         let indices: Vec<_> = self
             .conversations
             .iter()
@@ -1146,6 +1156,8 @@ impl Workspace {
     }
 }
 
+#[cfg(test)]
+mod quick_open_tests;
 #[cfg(test)]
 mod tests;
 

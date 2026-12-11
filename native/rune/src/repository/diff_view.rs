@@ -27,13 +27,17 @@ fn tint(line: Option<&GitDiffLine>) -> u32 {
     }
 }
 
-fn code(content: &str, runs: &[(std::ops::Range<usize>, crate::syntax::Paint)], ink: Ink) -> El {
+pub(crate) fn code(
+    content: &str,
+    runs: &[(std::ops::Range<usize>, crate::syntax::Paint)],
+    ink: Ink,
+) -> El {
     rune::rich(content.to_owned(), crate::syntax::spans(runs))
         .font(ink.style())
         .color(ink.color)
 }
 
-fn gutter(number: Option<usize>, ink: Ink) -> El {
+pub(crate) fn gutter(number: Option<usize>, ink: Ink) -> El {
     row().w(ui(colors::DIFF_GUTTER)).justify_end().child(label(
         ink.hex(crate::colors::INK_FAINT),
         number.map(|n| n.to_string()).unwrap_or_default(),

@@ -163,6 +163,7 @@ impl Workspace {
         )
         .children(self.project_page_overlay())
         .children(self.new_menu_overlay())
+        .children(self.quick_open_overlay())
     }
 
     fn titlebar(&self) -> El {
@@ -437,7 +438,7 @@ impl Workspace {
     fn sidebar_view(&self) -> El {
         let small = Ink::small();
         let viewport = rune::memo::layout_size("sidebar-scroll").map_or(0., |[_, h]| h);
-        let mut content = col().min_h(viewport);
+        let mut content = col().min_h(viewport).child(self.sidebar_search());
         for name in ["Memory", "Automations"] {
             let mut item = button("")
                 .key(format!("page-{name}"))

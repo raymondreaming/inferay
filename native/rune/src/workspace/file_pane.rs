@@ -1,0 +1,295 @@
+//! Read-only files opened beside the chats as dock panes.
+use super::*;
+use crate::colors::{self, rgba};
+use crate::repository::diff_view::{code, gutter};
+use crate::syntax::LineStyles;
+use crate::ui::{Ink, MEDIUM, button, icon_sized};
+use crate::zoom::ui;
+use rune::{El, GrowthSpec, ScrollSpec, col, row};
+use std::borrow::Cow;
+
+/// Dock ids of file panes start with this, followed by the file's absolute path.
+const PREFIX: &str = "file:";
+
+pub(crate) struct FileText {
+    lines: Vec<String>,
+    styles: Vec<LineStyles>,
+}
+
+pub(crate) struct FilePane {
+    pub(crate) project: usize,
+    /// The repository the file was opened from, which `/api/files/content`
+    /// confines the path to.
+    pub(crate) root: String,
+    pub(crate) path: String,
+    pub(crate) text: Option<Result<Arc<FileText>, String>>,
+    task: Option<Task>,
+}
+
+impl FilePane {
+    pub(crate) fn id(&self) -> String {
+        format!("{PREFIX}{}/{}", self.root, self.path)
+    }
+
+    fn name(&self) -> &str {
+        self.path.rsplit('/').next().unwrap_or(&self.path)
+    }
+}
+
+pub(crate) fn is_file_pane(id: &str) -> bool {
+    id.starts_with(PREFIX)
+}
+
+fn tree_ids(tree: &serde_json::Value, ids: &mut Vec<String>) {
+    match tree["type"].as_str() {
+        Some("panel") => ids.extend(tree["id"].as_str().map(str::to_owned)),
+        Some("split") => {
+            tree_ids(&tree["first"], ids);
+            tree_ids(&tree["second"], ids);
+        }
+        _ => {}
+    }
+}
+
+impl Workspace {
+    /// The file panes each project's saved dock layout still holds, so files
+    /// reopen where they were. A file whose repository left the project stays
+    /// closed.
+    pub(crate) fn restore_file_panes(&mut self) {
+        self.files.clear();
+        for (project, saved) in self.projects.iter().enumerate() {
+            let mut ids = vec![];
+            tree_ids(&saved.dock["tree"], &mut ids);
+            for id in ids {
+                let Some(absolute) = id.strip_prefix(PREFIX) else {
+                    continue;
+                };
+                let Some((root, path)) = saved
+                    .repositories
+                    .iter()
+                    .filter_map(|(_, root)| {
+                        let path = absolute.strip_prefix(root.as_str())?.strip_prefix('/')?;
+                        Some((root.clone(), path.to_owned()))
+                    })
+                    .max_by_key(|(root, _)| root.len())
+                else {
+                    continue;
+                };
+                self.files.push(FilePane {
+                    project,
+                    root,
+                    path,
+                    text: None,
+                    task: None,
+                });
+            }
+        }
+    }
+
+    /// Opens `path` under `root` as a pane in the current project's grid, or
+    /// brings the pane that already shows it forward.
+    pub(crate) fn open_file(&mut self, root: String, path: String, tx: &mut Tx) {
+        let pane = FilePane {
+            project: self.project,
+            root,
+            path,
+            text: None,
+            task: None,
+        };
+        let id = pane.id();
+        let index = match self
+            .files
+            .iter()
+            .position(|file| file.project == self.project && file.id() == id)
+        {
+            Some(index) => index,
+            None => {
+                self.files.push(pane);
+                self.save_dock(None);
+                self.files.len() - 1
+            }
+        };
+        self.load_files();
+        self.project_pages.page = None;
+        self.settings = false;
+        if self.repository_expanded {
+            self.repository = false;
+        }
+        for chat in &mut self.conversations {
+            chat.input.edit.focused = false;
+        }
+        tx.scroll_into_view(file_pane_key(index));
+        tx.focus(file_lines_key(index), false);
+    }
+
+    pub(crate) fn close_file(&mut self, index: usize) {
+        self.files.remove(index);
+        self.save_dock(None);
+    }
+
+    /// Reads the current project's files that have not been read yet.
+    pub(crate) fn load_files(&mut self) {
+        let theme = self.syntax_theme.clone();
+        for (index, file) in self.files.iter_mut().enumerate() {
+            if file.project != self.project || file.text.is_some() || file.task.is_some() {
+                continue;
+            }
+            let id = file.id();
+            let request = project_pages::query(
+                "/api/files/content",
+                &[("cwd", &file.root), ("path", &file.path)],
+            );
+            let (backend, profile) = (self.backend.clone(), self.profile.clone());
+            let (path, theme) = (file.path.clone(), theme.clone());
+            file.task = Some(crate::task::spawn(
+                async move {
+                    let response = async {
+                        backend
+                            .get_or_try_init(|| Backend::connect(profile))
+                            .await?
+                            .request(reqwest::Method::GET, &request, None)
+                            .await
+                    }
+                    .await
+                    .map_err(|error| format!("Could not open {path}: {error:#}"))?;
+                    let content = response["content"].as_str().unwrap_or_default();
+                    let lines: Vec<&str> = content
+                        .strip_suffix('\n')
+                        .unwrap_or(content)
+                        .split('\n')
+                        .map(|line| line.strip_suffix('\r').unwrap_or(line))
+                        .collect();
+                    let styles = crate::syntax::line_highlights(&lines, &path, &theme);
+                    Ok(Arc::new(FileText {
+                        lines: lines.into_iter().map(str::to_owned).collect(),
+                        styles,
+                    }))
+                },
+                move |s: &mut Workspace, result, _| {
+                    // Panes may have closed or moved while the file was read.
+                    let file = s.files.get_mut(index).filter(|file| file.id() == id);
+                    if let Some(file) = file {
+                        file.task = None;
+                        file.text = Some(result);
+                    }
+                },
+            ));
+        }
+    }
+
+    pub(super) fn file_pane(&self, index: usize) -> El {
+        let file = &self.files[index];
+        let header = row()
+            .h(ui(34.))
+            .shrink()
+            .pl(ui(12.))
+            .pr(ui(6.))
+            .gap(ui(8.))
+            .items_center()
+            .border_sides([0., 0., 1., 0.], rgba(colors::STROKE))
+            .border_layout()
+            .child(icon_sized(crate::icons::file_icon(file.name()), 14.))
+            .child(
+                Ink::small()
+                    .weight(MEDIUM)
+                    .line_text(file.name().to_owned())
+                    .grow(1.)
+                    .min_w(0.),
+            )
+            .child(
+                button("")
+                    .key(format!("close-file-{index}"))
+                    .label(format!("Close {}", file.path))
+                    .w(ui(24.))
+                    .h(ui(24.))
+                    .px(ui(0.))
+                    .justify_center()
+                    .child(icon_sized(&crate::icons::X, 12.))
+                    .on_press(move |s: &mut Workspace| s.close_file(index)),
+            );
+        let message = |text: String| {
+            col()
+                .grow(1.)
+                .padding(ui(12.))
+                .child(Ink::small().hex(colors::INK_MUTED).text(text))
+        };
+        let body = match &file.text {
+            None => message("Opening…".into()),
+            Some(Err(error)) => message(error.clone()),
+            Some(Ok(text)) => {
+                let text = text.clone();
+                let ink = Ink::new(colors::DIFF_TEXT).mono().line(colors::DIFF_ROW);
+                col()
+                    .key(file_lines_key(index))
+                    .focusable(true)
+                    .no_focus_ring()
+                    .grow(1.)
+                    .min_h(0.)
+                    .min_w(0.)
+                    .py(ui(6.))
+                    .scroll(ScrollSpec {
+                        stick_bottom: false,
+                    })
+                    .child(
+                        col()
+                            .key(format!("file-rows-{index}"))
+                            .growth(GrowthSpec::default())
+                            .virtual_rows(
+                                text.lines.len(),
+                                ui(colors::DIFF_ROW),
+                                move |_: &Workspace, line| {
+                                    Cow::Owned(format!("file-{index}-line-{line}"))
+                                },
+                                move |_: &Workspace, line| {
+                                    row()
+                                        .key(format!("file-{index}-line-{line}"))
+                                        .w_full()
+                                        .h(ui(colors::DIFF_ROW))
+                                        .clip_rounded(0.)
+                                        .gap(ui(12.))
+                                        .pr(ui(12.))
+                                        .child(gutter(Some(line + 1), ink))
+                                        .child(code(
+                                            &text.lines[line],
+                                            text.styles.get(line).map_or(&[], Vec::as_slice),
+                                            ink,
+                                        ))
+                                },
+                            ),
+                    )
+            }
+        };
+        let footer = row()
+            .h(ui(24.))
+            .shrink()
+            .px(ui(12.))
+            .items_center()
+            .border_sides([1., 0., 0., 0.], rgba(colors::STROKE))
+            .border_layout()
+            .child(
+                Ink::new(10.)
+                    .mono()
+                    .hex(colors::INK_MUTED)
+                    .line_text(file.path.clone())
+                    .key(format!("file-path-{index}"))
+                    .shrink(),
+            );
+        col()
+            .key(file_pane_key(index))
+            .w_full()
+            .h_full()
+            .min_w(0.)
+            .min_h(0.)
+            .child(header)
+            .child(body)
+            .child(footer)
+    }
+}
+
+pub(crate) fn file_pane_key(index: usize) -> String {
+    format!("file-pane-{index}")
+}
+
+fn file_lines_key(index: usize) -> String {
+    format!("file-lines-{index}")
+}

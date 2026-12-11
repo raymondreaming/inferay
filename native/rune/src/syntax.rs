@@ -52,7 +52,6 @@ pub fn spans(runs: &[(Range<usize>, Paint)]) -> Vec<Span> {
 }
 
 /// Classify a whole source once, then project spans to UTF-8 row ranges.
-#[cfg(test)]
 pub(crate) fn line_highlights(lines: &[&str], path: &str, theme: &str) -> Vec<LineStyles> {
     let extension = std::path::Path::new(path)
         .extension()

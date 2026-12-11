@@ -101,11 +101,7 @@ pub fn icon(glyph: &'static Icon) -> El {
 }
 
 pub fn icon_sized(glyph: &'static Icon, size: f32) -> El {
-    // Provider marks are brand artwork, drawn in their own colors.
-    if [&crate::icons::CLAUDE, &crate::icons::CODEX]
-        .iter()
-        .any(|mark| std::ptr::eq(*mark, glyph))
-    {
+    if crate::icons::is_artwork(glyph) {
         return rune::icon(glyph, ui(size));
     }
     rune::icon(glyph, ui(size))
