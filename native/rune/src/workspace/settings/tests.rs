@@ -128,3 +128,25 @@ fn settings_restores_input_focus_and_draft() {
     assert!(view.conversations[0].input.is_focused());
     assert_eq!(view.conversations[0].input.content(), "unfinished");
 }
+
+#[test]
+fn back_leaves_settings_however_many_pages_were_visited() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut rt = runtime(workspace(profile.path()), (1200., 800.));
+    rt.update(|s, _| s.set_settings(true));
+    rt.frame(1. / 60.);
+    for page in ["agents", "connections", "skills", "workspace", "general"] {
+        rt.update(move |s, _| s.settings_page(page));
+        rt.frame(1. / 60.);
+        assert!(rt.presented(page).is_some(), "{page} is in the sidebar");
+    }
+    let (back, _) = rt.presented("settings-back").unwrap();
+    let (x, y) = (back[0] + back[2] / 2., back[1] + back[3] / 2.);
+    rt.pointer_move(x, y);
+    rt.frame(1. / 60.);
+    rt.pointer_down(x, y);
+    rt.frame(1. / 60.);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(!rt.state.settings, "one press of Back leaves settings");
+}
