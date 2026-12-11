@@ -399,19 +399,6 @@ impl ChatPersistence {
         .await
     }
 
-    pub async fn interrupted_submissions(
-        &self,
-        pane: &str,
-        owner: &str,
-    ) -> Result<Vec<String>, String> {
-        let owner = owner.to_owned();
-        self.transaction(pane, move |connection, pane| {
-            let mut query = connection.prepare("SELECT id FROM chat_submissions WHERE pane=?1 AND owner<>?2 AND handled=0 ORDER BY rowid")?;
-            let ids = query.query_map(params![pane,owner], |row| row.get(0))?.collect::<Result<Vec<String>,_>>()?;
-            Ok(ids)
-        }).await
-    }
-
     pub async fn clear_session(&self, pane_id: &str, epoch: Option<String>) -> Result<(), String> {
         self.transaction(pane_id, move |connection, pane| {
             connection.execute("INSERT OR IGNORE INTO retired_epochs SELECT pane,epoch FROM transcripts WHERE pane=?1", [pane])?;
@@ -830,21 +817,7 @@ mod tests {
             store.claim_submission("pane", "id", body.clone(), "boot-one")
         );
         assert_ne!(a.unwrap(), b.unwrap());
-        assert!(
-            store
-                .interrupted_submissions("pane", "boot-one")
-                .await
-                .unwrap()
-                .is_empty()
-        );
         let restored = ChatPersistence::new(root.path().to_owned());
-        assert_eq!(
-            restored
-                .interrupted_submissions("pane", "boot-two")
-                .await
-                .unwrap(),
-            ["id"]
-        );
         assert!(
             !restored
                 .claim_submission("pane", "id", body.clone(), "boot-two")
@@ -863,13 +836,6 @@ mod tests {
                 .is_err()
         );
         restored.finish_submission("pane", "id").await.unwrap();
-        assert!(
-            restored
-                .interrupted_submissions("pane", "boot-two")
-                .await
-                .unwrap()
-                .is_empty()
-        );
         restored.clear_session("pane", None).await.unwrap();
         assert!(
             !restored

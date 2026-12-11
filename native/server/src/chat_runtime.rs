@@ -1248,13 +1248,6 @@ impl ChatRuntime {
         if let Some(error) = recovery_error {
             buffer.push_system(&format!("Could not recover queued work: {error}"));
         }
-        match self.persistence.interrupted_submissions(&input.pane_id, &self.submission_owner).await {
-            Ok(ids) if !ids.is_empty() => buffer.push_system(&format!(
-                "Inferay restarted before confirming {} submission(s) finished or entered the queue. Work may have run in the provider. Review the conversation and files before sending a new request; these submissions will not be replayed automatically.", ids.len()
-            )),
-            Err(error) => buffer.push_system(&format!("Could not check interrupted submissions: {error}")),
-            _ => {}
-        }
         let session = Arc::new(Mutex::new(ChatSession {
             pane_id: input.pane_id.clone(),
             agent_kind: agent_kind.into(),
