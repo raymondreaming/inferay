@@ -418,10 +418,12 @@ impl Workspace {
             move |view: &mut Workspace, result, tx| {
                 let chat = &mut view.conversations[index];
                 chat.sending = false;
+                let mut cleared = false;
                 match result {
                     Ok(()) if !stop => {
                         if chat.input.content() == sent_text {
                             chat.input.clear();
+                            cleared = true;
                         }
                         chat.images.retain(|path| !sent_images.contains(path));
                         tx.scroll_to_bottom(super::conversation::transcript_key(index));
@@ -440,6 +442,11 @@ impl Workspace {
                             }
                         ))
                     }
+                }
+                // The sent text is no longer a draft: save the empty box, or the
+                // message would come back as a draft after a restart.
+                if cleared {
+                    view.draft_changed(index);
                 }
             },
         ));
