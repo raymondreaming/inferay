@@ -229,10 +229,10 @@ pub fn menu_surface() -> El {
                 stick_bottom: false,
             })
             .padding(ui(4.))
-            .radius(ui(8.))
-            .clip_rounded(ui(8.))
-            .fill(colors::rgb(colors::SURFACE)),
-        crate::colors::FILL_HOVER,
+            .radius(ui(10.))
+            .clip_rounded(ui(10.))
+            .fill(colors::rgb(colors::RAISED)),
+        crate::colors::FILL_STRONG,
     ))
 }
 
