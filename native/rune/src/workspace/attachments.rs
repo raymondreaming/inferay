@@ -57,7 +57,7 @@ pub(crate) fn photo(path: PathBuf, id: String, compact: bool) -> El {
                     .padding(ui(4.))
                     .radius(ui(3.))
                     .fill(rgb(0x36332f)),
-                0xffffff24,
+                crate::colors::FILL_STRONG,
             ))
             .child(
                 el().w_full()

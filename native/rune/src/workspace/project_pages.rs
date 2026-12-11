@@ -151,8 +151,8 @@ impl State {
                 .min_h(ui(34.))
                 .padding(ui(8.))
                 .radius(ui(8.))
-                .fill(rgba(0xffffff06)),
-            0xebebeb1a,
+                .fill(rgba(crate::colors::FILL_SUBTLE)),
+            crate::colors::FILL_SELECTED,
         )
         .child(self.input(key))
     }
@@ -183,7 +183,7 @@ fn query(path: &str, values: &[(&str, &str)]) -> String {
     )
 }
 fn label_ink() -> Ink {
-    Ink::new(12.).hex(0xebebeb99)
+    Ink::new(12.).hex(crate::colors::INK_MUTED)
 }
 fn label(title: impl Into<String>) -> El {
     label_ink().text(title)
@@ -198,7 +198,7 @@ fn card() -> El {
             .padding(ui(18.))
             .radius(ui(12.))
             .fill(rgb(colors::RAISED)),
-        0xebebeb16,
+        crate::colors::STROKE,
     )
 }
 fn side_border(el: El, sides: [f32; 4], hex: u32) -> El {
@@ -231,8 +231,13 @@ fn styled_button(
         .h(ui(28.))
         .radius(radius);
     button = match rest {
-        Some(fill) => crate::ui::swap_fill(button, &key, Some(rgba(fill)), rgba(0xffffff0d)),
-        None => button.hover(rgba(0xffffff0d)),
+        Some(fill) => crate::ui::swap_fill(
+            button,
+            &key,
+            Some(rgba(fill)),
+            rgba(crate::colors::FILL_HOVER),
+        ),
+        None => button.hover(rgba(crate::colors::FILL_HOVER)),
     };
     if !title.is_empty() {
         button = button.child(ink.line_text(title.to_owned()));
@@ -249,12 +254,12 @@ fn filled_button(key: impl Into<String>, title: &str, ink: Ink, fill: u32) -> El
     styled_button(key, title, ink, Some(fill), ui(6.))
 }
 fn action(key: impl Into<String>, title: &str) -> El {
-    action_fill(key, title, 0xebebeb08)
+    action_fill(key, title, crate::colors::FILL_SUBTLE)
 }
 fn action_fill(key: impl Into<String>, title: &str, fill: u32) -> El {
     border(
         filled_button(key, title, Ink::small(), fill).h(ui(32.)),
-        0xebebeb20,
+        crate::colors::FILL_STRONG,
     )
 }
 
@@ -572,7 +577,7 @@ impl Workspace {
                 side_border(
                     row().items_center().gap(ui(10.)).h(ui(48.)).px(ui(18.)),
                     [0., 0., 1., 0.],
-                    0xebebeb14,
+                    crate::colors::STROKE,
                 )
                 .child(
                     Ink::body()

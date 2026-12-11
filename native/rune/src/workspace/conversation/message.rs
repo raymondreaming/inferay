@@ -13,7 +13,9 @@ static PULSE: LazyLock<Vec<(f32, f32)>> = LazyLock::new(|| {
 });
 
 fn line(key: String) -> El {
-    el().key(key).w(ui(1.)).fill(rgba(0xebebeb24))
+    el().key(key)
+        .w(ui(1.))
+        .fill(rgba(crate::colors::FILL_STRONG))
 }
 
 impl Workspace {
@@ -60,19 +62,23 @@ impl Workspace {
                 .gap(ui(8.))
                 .radius(ui(6.))
                 .cursor(rune::Cursor::Pointer)
-                .hover(rgba(0xffffff0d))
+                .hover(rgba(crate::colors::FILL_HOVER))
                 .child(
                     col().grow(1.).min_w(0.).child(
                         Ink::small()
                             .weight(MEDIUM)
-                            .hex(if active { 0xebebebee } else { 0xebebeba0 })
+                            .hex(if active {
+                                crate::colors::INK
+                            } else {
+                                crate::colors::INK_SECONDARY
+                            })
                             .text(title.to_owned()),
                     ),
                 );
             if !step_open && step.tools > 0 {
                 header = header.child(
                     Ink::detail()
-                        .hex(0xebebeb60)
+                        .hex(crate::colors::INK_FAINT)
                         .line_text(format!("{}", step.tools)),
                 );
             }
@@ -94,13 +100,17 @@ impl Workspace {
                         .size(ui(7.), ui(7.))
                         .radius(9999.)
                         .fill(if active { rgb(0x8ab4f8) } else { rgb(RAISED) }),
-                    if active { 0x8ab4f8ff } else { 0xebebeb50 },
+                    if active {
+                        0x8ab4f8ff
+                    } else {
+                        crate::colors::INK_FAINT
+                    },
                 ))
                 .child(header);
             if step_open && let Some(body) = &progress.body {
                 element = element.child(col().pl(ui(4.)).pb(ui(8.)).child(body.render_in(
                     &format!("step-body-{}", message.id),
-                    Ink::small().hex(0xebebeb90),
+                    Ink::small().hex(crate::colors::INK_MUTED),
                 )));
             }
             element
@@ -128,19 +138,23 @@ impl Workspace {
             col()
                 .mt(ui(4.))
                 .mb(ui(if last_visible { 0. } else { 4. }))
-                .child(
-                    item.rich
-                        .render_in(&message.id, Ink::new(CHAT_SMALL).hex(0xebebeb80)),
-                )
+                .child(item.rich.render_in(
+                    &message.id,
+                    Ink::new(CHAT_SMALL).hex(crate::colors::INK_MUTED),
+                ))
         } else if message.role == "user" {
             self.user_message(index, message_index, last_visible)
         } else {
-            let mut element = col()
-                .mb(ui(if last_visible { 0. } else { 8. }))
-                .child(col().child(item.rich.render_in(
-                    &message.id,
-                    Ink::body().line(CHAT_BODY * 1.6).hex(0xebebebb8),
-                )));
+            let mut element = col().mb(ui(if last_visible { 0. } else { 8. })).child(
+                col().child(
+                    item.rich.render_in(
+                        &message.id,
+                        Ink::body()
+                            .line(CHAT_BODY * 1.6)
+                            .hex(crate::colors::INK_SECONDARY),
+                    ),
+                ),
+            );
             if message.is_streaming != Some(true) && !message.content.trim().is_empty() {
                 let content = message.content.clone();
                 element = element.child(
@@ -233,7 +247,7 @@ impl Workspace {
                 .size(ui(6.), ui(6.))
                 .radius(9999.)
                 .fill(rgb(RAISED)),
-            0xebebeb40,
+            crate::colors::INK_FAINT,
         );
         if message.is_streaming == Some(true) {
             dot = dot.child(
@@ -274,14 +288,14 @@ impl Workspace {
         timeline = timeline.child(
             Ink::small()
                 .weight(SEMIBOLD)
-                .hex(0xebebebb8)
+                .hex(crate::colors::INK_SECONDARY)
                 .line_text(label)
                 .shrink(),
         );
         if let Some(detail) = display.and_then(|d| d.detail.clone()) {
             let mut detail = Ink::detail()
                 .mono()
-                .hex(0xebebeb70)
+                .hex(crate::colors::INK_MUTED)
                 .line_text(detail.split_whitespace().collect::<Vec<_>>().join(" "))
                 .shrink();
             if let Some([width, _]) = rune::memo::layout_size(&row_path) {

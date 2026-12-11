@@ -138,14 +138,14 @@ impl Workspace {
         let decided = view.is_some_and(|v| v["decided"] == true);
         let blocked = view.and_then(|v| v["blockedReason"].as_str());
         let saved = view.is_some_and(|v| v["savedSkillId"].is_string());
-        let base = Ink::body().hex(0xebebebcc);
+        let base = Ink::body().hex(crate::colors::INK_SECONDARY);
         let mut card = border(
             col()
                 .gap(ui(12.))
                 .padding(ui(16.))
                 .fill(rgba((colors::COMPOSER & !0xff) | 0xff))
                 .radius(ui(12.)),
-            0xebebeb18,
+            crate::colors::FILL_SELECTED,
         )
         .child(
             row()
@@ -166,7 +166,7 @@ impl Workspace {
                         .min_w(0.)
                         .gap(ui(3.))
                         .child(
-                            base.size(11.).hex(0xebebeb80).text(
+                            base.size(11.).hex(crate::colors::INK_MUTED).text(
                                 view.and_then(|v| v["title"].as_str())
                                     .unwrap_or("Skill proposal")
                                     .to_owned(),
@@ -189,7 +189,7 @@ impl Workspace {
         .child(base.text(proposal["description"].as_str().unwrap_or("").to_owned()))
         .child(
             base.size(11.)
-                .hex(0xebebeb80)
+                .hex(crate::colors::INK_MUTED)
                 .text(proposal["reason"].as_str().unwrap_or("").to_owned()),
         )
         .child(
@@ -197,7 +197,7 @@ impl Workspace {
                 .color(if saved {
                     rgb(0x8bd5a0)
                 } else {
-                    rgba(0xebebeb80)
+                    rgba(crate::colors::INK_MUTED)
                 })
                 .text(
                     view.and_then(|v| v["status"].as_str())
@@ -219,7 +219,12 @@ impl Workspace {
                 card = card.child(
                     col()
                         .gap(ui(6.))
-                        .child(base.size(11.).weight(SEMIBOLD).hex(0xebebeb99).text(label))
+                        .child(
+                            base.size(11.)
+                                .weight(SEMIBOLD)
+                                .hex(crate::colors::INK_MUTED)
+                                .text(label),
+                        )
                         .child(
                             border(
                                 col()
@@ -231,7 +236,7 @@ impl Workspace {
                                     .scroll(rune::ScrollSpec {
                                         stick_bottom: false,
                                     }),
-                                0xebebeb0d,
+                                crate::colors::FILL_HOVER,
                             )
                             .children(text.lines().map(|line| base.text(line.to_owned()))),
                         ),
@@ -245,7 +250,11 @@ impl Workspace {
             card = card.child(base.color(rgb(0xf0a0a0)).text(error));
         }
         if busy {
-            card = card.child(base.size(11.).hex(0xebebeb80).text("Updating proposal…"));
+            card = card.child(
+                base.size(11.)
+                    .hex(crate::colors::INK_MUTED)
+                    .text("Updating proposal…"),
+            );
         }
         if !busy && !reviewed {
             let (review_id, review_proposal) = (id.to_owned(), proposal.clone());
@@ -271,7 +280,7 @@ impl Workspace {
             let mut actions = row()
                 .gap(ui(8.))
                 .pt(ui(10.))
-                .border_sides([1., 0., 0., 0.], rgba(0xebebeb12))
+                .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
                 .border_layout();
             for (label, decision) in [("Approve & save", "approve"), ("Reject", "reject")] {
                 if decision == "approve" && blocked.is_some() {
@@ -287,10 +296,10 @@ impl Workspace {
                     }
                 } else {
                     Look {
-                        rest: 0xebebeb08,
+                        rest: crate::colors::FILL_SUBTLE,
                         hover: 0xef888818,
-                        border: Some((0xebebeb26, 0xef888840)),
-                        text: 0xebebebb3,
+                        border: Some((crate::colors::FILL_STRONG, 0xef888840)),
+                        text: crate::colors::INK_SECONDARY,
                         hover_text: Some(0xf0a0a0ff),
                     }
                 };
@@ -396,15 +405,15 @@ impl Workspace {
         let status = state.and_then(|s| s.view.as_ref()).map(|v| v.status);
         let busy = state.is_some_and(|s| s.task.is_some());
         let pending = status == Some(ProjectProposalStatus::Pending);
-        let base = Ink::body().hex(0xebebebcc);
-        let detail = base.size(11.).hex(0xebebeb80);
+        let base = Ink::body().hex(crate::colors::INK_SECONDARY);
+        let detail = base.size(11.).hex(crate::colors::INK_MUTED);
         let mut card = border(
             col()
                 .gap(ui(12.))
                 .padding(ui(16.))
                 .fill(rgba((colors::COMPOSER & !0xff) | 0xff))
                 .radius(ui(12.)),
-            0xebebeb18,
+            crate::colors::FILL_SELECTED,
         )
         .child(
             row()
@@ -503,7 +512,7 @@ impl Workspace {
             base.size(11.)
                 .color(match status {
                     Some(ProjectProposalStatus::Saved) => rgb(0x8bd5a0),
-                    _ => rgba(0xebebeb80),
+                    _ => rgba(crate::colors::INK_MUTED),
                 })
                 .text(match status {
                     Some(ProjectProposalStatus::Saved) => {
@@ -520,7 +529,7 @@ impl Workspace {
                     .child(
                         base.size(11.)
                             .weight(SEMIBOLD)
-                            .hex(0xebebeb99)
+                            .hex(crate::colors::INK_MUTED)
                             .text("Definition"),
                     )
                     .child(
@@ -534,14 +543,17 @@ impl Workspace {
                                 .scroll(rune::ScrollSpec {
                                     stick_bottom: false,
                                 }),
-                            0xebebeb0d,
+                            crate::colors::FILL_HOVER,
                         )
                         .children(
                             serde_json::to_string_pretty(&definition)
                                 .unwrap_or_else(|_| content.clone())
                                 .lines()
                                 .map(|line| {
-                                    Ink::new(11.).mono().hex(0xebebebb3).text(line.to_owned())
+                                    Ink::new(11.)
+                                        .mono()
+                                        .hex(crate::colors::INK_SECONDARY)
+                                        .text(line.to_owned())
                                 })
                                 .collect::<Vec<_>>(),
                         ),
@@ -578,7 +590,7 @@ impl Workspace {
             let mut actions = row()
                 .gap(ui(8.))
                 .pt(ui(10.))
-                .border_sides([1., 0., 0., 0.], rgba(0xebebeb12))
+                .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
                 .border_layout();
             for (label, decision, look) in [
                 (
@@ -596,10 +608,10 @@ impl Workspace {
                     "Decline",
                     ProjectProposalDecision::Decline,
                     Look {
-                        rest: 0xebebeb08,
+                        rest: crate::colors::FILL_SUBTLE,
                         hover: 0xef888818,
-                        border: Some((0xebebeb26, 0xef888840)),
-                        text: 0xebebebb3,
+                        border: Some((crate::colors::FILL_STRONG, 0xef888840)),
+                        text: crate::colors::INK_SECONDARY,
                         hover_text: Some(0xf0a0a0ff),
                     },
                 ),

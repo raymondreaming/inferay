@@ -368,7 +368,11 @@ impl Workspace {
                     )
                     .w(ui(130.))
                     .h(ui(32.)),
-                    if chosen { 0x8ab4f8ff } else { 0xebebeb20 },
+                    if chosen {
+                        0x8ab4f8ff
+                    } else {
+                        crate::colors::FILL_STRONG
+                    },
                 )
                 .pin(
                     Some(x * zoom + pan.0 - ui(65.)),
@@ -457,7 +461,7 @@ impl Workspace {
                 .padding(ui(20.))
                 .gap(ui(14.)),
             [0., 0., 0., 1.],
-            0xebebeb14,
+            crate::colors::STROKE,
         );
         let Some(node) = selected else {
             return detail.child(label("Select anything on the graph to see it here."));

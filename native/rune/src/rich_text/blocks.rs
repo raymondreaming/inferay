@@ -26,7 +26,7 @@ pub(super) fn render(blocks: &[Block], id: &str, ink: Ink) -> El {
                 .min_w(0.)
                 .radius(ui(4.))
                 .fill(rgba(0x181818dc)),
-            0xebebeb18,
+            crate::colors::FILL_SELECTED,
         )
         .child(
             col()
@@ -79,10 +79,13 @@ fn block_element(block: &Block, id: &str, ink: Ink) -> El {
             }
             code_card(lang, text, id, ink)
         }
-        Block::Rule => el().my(ui(8.)).h(ui(1.)).fill(rgba(0xebebeb18)),
+        Block::Rule => el()
+            .my(ui(8.))
+            .h(ui(1.))
+            .fill(rgba(crate::colors::FILL_SELECTED)),
         Block::Quote(children) => col()
             .pl(ui(CHAT_SMALL))
-            .border_sides([0., 0., 0., 2.], rgba(0xebebeb40))
+            .border_sides([0., 0., 0., 2.], rgba(crate::colors::INK_FAINT))
             .border_layout()
             .child(stack(children, id, ink)),
         Block::Table(rows) => table(rows, id, ink),
@@ -117,7 +120,7 @@ fn block_element(block: &Block, id: &str, ink: Ink) -> El {
 
 fn code_card(lang: &str, text: &Prepared, id: &str, ink: Ink) -> El {
     let copy = text.content().to_owned();
-    let mut label = Ink::new(9.).line(12.).hex(0xebebeb70).style();
+    let mut label = Ink::new(9.).line(12.).hex(crate::colors::INK_MUTED).style();
     label = label.family(Family::Named("System Font"));
     border(
         col()
@@ -125,7 +128,7 @@ fn code_card(lang: &str, text: &Prepared, id: &str, ink: Ink) -> El {
             .min_w(0.)
             .radius(ui(4.))
             .fill(rgba(0x181818dc)),
-        0xebebeb18,
+        crate::colors::FILL_SELECTED,
     )
     .child(
         row()
@@ -136,7 +139,7 @@ fn code_card(lang: &str, text: &Prepared, id: &str, ink: Ink) -> El {
             .child(
                 rune::text(lang.to_owned())
                     .font(label)
-                    .color(rgba(0xebebeb70))
+                    .color(rgba(crate::colors::INK_MUTED))
                     .wrap()
                     .rounded_lines()
                     .offset(0., crate::ui::text_baseline(&label)),
@@ -203,12 +206,12 @@ fn table(rows: &[Vec<Prepared>], id: &str, ink: Ink) -> El {
                         .min_w(ui(minimums[c]))
                         .px(ui(8.))
                         .py(ui(3.))
-                        .border_sides([0., 0., 1., 0.], rgba(0xebebeb18))
+                        .border_sides([0., 0., 1., 0.], rgba(crate::colors::FILL_SELECTED))
                         .border_layout();
                     let mut text_ink = cell_ink;
                     if r == 0 {
                         text_ink = text_ink.weight(SEMIBOLD);
-                        cell = cell.fill(rgba(0xffffff08));
+                        cell = cell.fill(rgba(crate::colors::FILL_SUBTLE));
                     }
                     match cells.get(c) {
                         Some(text) => {
@@ -226,7 +229,7 @@ fn table(rows: &[Vec<Prepared>], id: &str, ink: Ink) -> El {
             .scroll_x()
             .radius(ui(4.))
             .clip_rounded(ui(4.)),
-        0xebebeb18,
+        crate::colors::FILL_SELECTED,
     )
     .child(body)
 }

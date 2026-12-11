@@ -45,7 +45,7 @@ fn activity_matrix() -> El {
             el().absolute(ui(column as f32 * 3.), ui(row as f32 * 3.))
                 .size(ui(2.), ui(2.))
                 .radius(ui(1.))
-                .fill(rgba(0xebebebb3))
+                .fill(rgba(crate::colors::INK_SECONDARY))
                 .cycle(rune::Cycle {
                     period: 1.5,
                     phase: delay,
@@ -106,10 +106,11 @@ impl Workspace {
             .pb(ui(8.));
         if !self.status.is_empty() {
             composer = composer.child(
-                col()
-                    .px(ui(8.))
-                    .pb(ui(10.))
-                    .child(Ink::new(11.).hex(0xebebeb80).text(self.status.clone())),
+                col().px(ui(8.)).pb(ui(10.)).child(
+                    Ink::new(11.)
+                        .hex(crate::colors::INK_MUTED)
+                        .text(self.status.clone()),
+                ),
             );
         }
         if chat.run.is_loading {
@@ -123,7 +124,12 @@ impl Workspace {
                         .items_center()
                         .gap(ui(6.))
                         .child(activity_matrix())
-                        .child(Ink::new(10.).mono().hex(0xebebeb80).line_text(time)),
+                        .child(
+                            Ink::new(10.)
+                                .mono()
+                                .hex(crate::colors::INK_MUTED)
+                                .line_text(time),
+                        ),
                 );
             }
             composer = composer.child(
@@ -407,10 +413,10 @@ impl Workspace {
             })
             .px(ui(4.))
             .py(ui(2.))
-            .border_sides([0., 0., 1., 0.], rgba(0xebebeb0f))
+            .border_sides([0., 0., 1., 0.], rgba(crate::colors::STROKE))
             .border_layout();
         let ink = Ink::new(12.).line(20.);
-        let muted = ink.hex(0xebebeb80);
+        let muted = ink.hex(crate::colors::INK_MUTED);
         for (position, message) in chat.queue.iter().enumerate() {
             let text = message["displayText"]
                 .as_str()
@@ -602,11 +608,11 @@ impl Workspace {
                 crate::ui::swap_fill(
                     option,
                     &format!("composer-option-{index}-{value}"),
-                    Some(rgba(0xebebeb17)),
-                    rgba(0xffffff0d),
+                    Some(rgba(crate::colors::FILL_SELECTED)),
+                    rgba(crate::colors::FILL_HOVER),
                 )
             } else {
-                option.hover(rgba(0xffffff0d))
+                option.hover(rgba(crate::colors::FILL_HOVER))
             };
             let chosen = value.clone();
             menu = menu.child(

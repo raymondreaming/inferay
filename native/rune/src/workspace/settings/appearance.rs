@@ -66,7 +66,10 @@ impl Workspace {
                 )
             })
             .collect();
-        let mut modes = row().padding(ui(3.)).radius(ui(6.)).fill(rgba(0xffffff08));
+        let mut modes = row()
+            .padding(ui(3.))
+            .radius(ui(6.))
+            .fill(rgba(crate::colors::FILL_SUBTLE));
         for (mode, label) in [("solid", "Solid"), ("scene", "Scene"), ("glass", "Glass")] {
             modes = modes.child(
                 selected(mode, label, mode == current_mode)
@@ -87,7 +90,7 @@ impl Workspace {
                     col().items_center(),
                     format!("scene-{}", scene.name),
                     &scene.name,
-                    (background["id"] == id).then_some(0xffffff17),
+                    (background["id"] == id).then_some(crate::colors::FILL_SELECTED),
                 )
                 .w(ui(150.))
                 .padding(ui(6.));

@@ -18,7 +18,7 @@ impl Workspace {
                 panel = panel.child(
                     Ink::new(12.)
                         .weight(SEMIBOLD)
-                        .hex(0xebebeb80)
+                        .hex(crate::colors::INK_MUTED)
                         .text(title)
                         .mb(ui(10.))
                         .mt(ui(if part == &parts[0] { 0. } else { 12. })),
@@ -32,10 +32,10 @@ impl Workspace {
                                 .mb(ui(20.))
                                 .padding(ui(18.))
                                 .radius(ui(12.))
-                                .fill(rgba(0xffffff05)),
-                            0xebebeb12,
+                                .fill(rgba(crate::colors::FILL_SUBTLE)),
+                            crate::colors::STROKE,
                         )
-                        .child(Ink::body().hex(0xebebeb80).text("Loading…")),
+                        .child(Ink::body().hex(crate::colors::INK_MUTED).text("Loading…")),
                     );
                 }
                 continue;
@@ -134,7 +134,7 @@ impl Workspace {
         )
         .child(setting_row("Provider").child(providers))
         .child(col().py(ui(6.)).child(text(
-            Ink::new(11.).hex(0xebebeb80),
+            Ink::new(11.).hex(crate::colors::INK_MUTED),
             view["statusLabel"].as_str().unwrap_or(""),
         )));
         for field in view["fields"].as_array().into_iter().flatten() {
@@ -285,7 +285,7 @@ impl Workspace {
                         .unwrap_or_default()
                 );
                 let mut line = setting_row(name.clone())
-                    .child(text(Ink::new(11.).hex(0xebebeb80), status).shrink());
+                    .child(text(Ink::new(11.).hex(crate::colors::INK_MUTED), status).shrink());
                 if server["canToggle"] == true {
                     let connect_name = name.clone();
                     line = line.child(
@@ -330,7 +330,7 @@ impl Workspace {
         for account in data["accounts"].as_array().into_iter().flatten() {
             let mut line = setting_row(account["login"].as_str().unwrap_or("")).child(
                 text(
-                    Ink::body().hex(0xebebeb80),
+                    Ink::body().hex(crate::colors::INK_MUTED),
                     account["host"].as_str().unwrap_or("github.com"),
                 )
                 .shrink(),
@@ -380,7 +380,7 @@ impl Workspace {
                 repos.child(
                     col()
                         .py(ui(12.))
-                        .border_sides([0., 0., 1., 0.], rgba(0xebebeb0f))
+                        .border_sides([0., 0., 1., 0.], rgba(crate::colors::STROKE))
                         .border_layout()
                         .child(
                             row()
@@ -405,7 +405,7 @@ impl Workspace {
                                 ),
                         )
                         .child(text(
-                            Ink::new(11.).hex(0xebebeb80),
+                            Ink::new(11.).hex(crate::colors::INK_MUTED),
                             repo["description"].as_str().unwrap_or(""),
                         )),
                 );

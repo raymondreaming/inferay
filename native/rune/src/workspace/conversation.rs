@@ -95,7 +95,7 @@ impl Workspace {
                     .child(Ink::new(18.).text("What would you like to work on?"))
                     .child(
                         Ink::small()
-                            .hex(0xebebeb80)
+                            .hex(crate::colors::INK_MUTED)
                             .text("Start a conversation below."),
                     ),
             );
@@ -158,11 +158,11 @@ impl Workspace {
                             .h(ui(24.))
                             .px(ui(5.))
                             .radius(9999.),
-                        0xebebeb26,
+                        crate::colors::FILL_STRONG,
                     ),
                     &format!("latest-message-{index}"),
                     Some(rgb(RAISED)),
-                    rgba(0xffffff0d),
+                    rgba(crate::colors::FILL_HOVER),
                 )
                 .child(icon_sized(&icons::CHEVRON_DOWN, 12.))
                 .on_press_tx(move |_: &mut Workspace, tx| {
@@ -219,10 +219,18 @@ impl Workspace {
                             .child(
                                 Ink::small()
                                     .weight(MEDIUM)
-                                    .hex(if active { 0xebebebdd } else { 0xebebeb90 })
+                                    .hex(if active {
+                                        crate::colors::INK
+                                    } else {
+                                        crate::colors::INK_MUTED
+                                    })
                                     .line_text(title),
                             )
-                            .child(Ink::new(CHAT_DETAIL).hex(0xebebeb70).line_text(count))
+                            .child(
+                                Ink::new(CHAT_DETAIL)
+                                    .hex(crate::colors::INK_MUTED)
+                                    .line_text(count),
+                            )
                             .on_press(move |s: &mut Workspace| s.toggle_activity_for(index, &id))
                             .on_key(move |s: &mut Workspace, event, _| {
                                 let hit = activates(event);

@@ -5,6 +5,27 @@ pub const SURFACE: u32 = 0x151515;
 pub const RAISED: u32 = 0x1b1b1b;
 pub const COMPOSER: u32 = (SURFACE << 8) | 0xe0;
 pub const TEXT: u32 = 0xebebeb;
+
+// The interface scale, after MonoCode's: everything is the text color at a
+// named strength over the canvas, so emphasis reads the same everywhere.
+/// Primary text and icons.
+pub const INK: u32 = (TEXT << 8) | 0xff;
+/// Body copy beside a primary label, and controls at rest.
+pub const INK_SECONDARY: u32 = (TEXT << 8) | 0xcc;
+/// Descriptions, metadata and placeholders.
+pub const INK_MUTED: u32 = (TEXT << 8) | 0x80;
+/// Disabled text and the quietest hints.
+pub const INK_FAINT: u32 = (TEXT << 8) | 0x59;
+/// Strong fills: pressed controls and emphasized selections.
+pub const FILL_STRONG: u32 = (TEXT << 8) | 0x26;
+/// The selected row, tab or option.
+pub const FILL_SELECTED: u32 = (TEXT << 8) | 0x1a;
+/// Hairlines that separate structure: borders, dividers, card edges.
+pub const STROKE: u32 = (TEXT << 8) | 0x12;
+/// Hover on rows and quiet buttons, and the faintest frames.
+pub const FILL_HOVER: u32 = (TEXT << 8) | 0x0d;
+/// Raised cards and inset panels over the canvas.
+pub const FILL_SUBTLE: u32 = (TEXT << 8) | 0x08;
 pub const CHAT_BODY: f32 = 12.0;
 pub const INPUT_TEXT: f32 = 13.0;
 pub const INPUT_LINE_HEIGHT: f32 = 20.0;

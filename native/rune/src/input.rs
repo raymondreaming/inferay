@@ -81,8 +81,8 @@ pub fn field<S: 'static>(
     let mut field = text_input(&input.edit, ink.style())
         .key(key.into())
         .color(rgb(colors::TEXT))
-        .placeholder(input.placeholder.clone(), rgba(0xebebeb80))
-        .caret(rgb(colors::TEXT), rgba(0xebebeb30))
+        .placeholder(input.placeholder.clone(), rgba(crate::colors::INK_MUTED))
+        .caret(rgb(colors::TEXT), rgba(crate::colors::INK_FAINT))
         .label(input.placeholder.clone())
         .w_full()
         .on_edit(move |s: &mut S| &mut access(s).edit);

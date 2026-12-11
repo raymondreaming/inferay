@@ -90,7 +90,7 @@ pub fn system_card(render: &NativeChatRender) -> Option<El> {
             Ink::detail()
                 .mono()
                 .weight(SEMIBOLD)
-                .hex(0xebebeb80)
+                .hex(crate::colors::INK_MUTED)
                 .text(turns),
         );
     }
@@ -100,15 +100,17 @@ pub fn system_card(render: &NativeChatRender) -> Option<El> {
         ink = if command {
             ink.color(rgb(accent)).mono().weight(SEMIBOLD)
         } else {
-            ink.hex(0xebebebb8)
+            ink.hex(crate::colors::INK_SECONDARY)
         };
         body = body.child(col().mt(ui(2.)).child(ink.text(objective)));
     }
     if let Some(detail) = detail {
         body = body.child(
-            col()
-                .mt(ui(2.))
-                .child(Ink::new(CHAT_SMALL).hex(0xebebeb80).text(detail)),
+            col().mt(ui(2.)).child(
+                Ink::new(CHAT_SMALL)
+                    .hex(crate::colors::INK_MUTED)
+                    .text(detail),
+            ),
         );
     }
     Some(
@@ -119,14 +121,14 @@ pub fn system_card(render: &NativeChatRender) -> Option<El> {
                 .py(ui(8.))
                 .px(ui(10.))
                 .radius(ui(6.))
-                .fill(rgba(0xffffff05)),
+                .fill(rgba(crate::colors::FILL_SUBTLE)),
             (accent << 8) | 0x40,
         )
         .child(
             row()
                 .size(ui(24.), ui(24.))
                 .radius(ui(4.))
-                .fill(rgba(0xffffff08))
+                .fill(rgba(crate::colors::FILL_SUBTLE))
                 .items_center()
                 .justify_center()
                 .child(Ink::body().color(rgb(accent)).line_text(glyph)),

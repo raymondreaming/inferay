@@ -176,8 +176,8 @@ impl State {
                 .px(ui(8.))
                 .py(ui(5.))
                 .radius(ui(6.))
-                .fill(rgba(0xffffff05)),
-            0xebebeb18,
+                .fill(rgba(crate::colors::FILL_SUBTLE)),
+            crate::colors::FILL_SELECTED,
         )
         .child(crate::input::frame(input, editor))
     }
@@ -535,10 +535,14 @@ impl Workspace {
                         .radius(ui(8.)),
                     "settings-back",
                     None,
-                    rgba(0xffffff0d),
+                    rgba(crate::colors::FILL_HOVER),
                 )
                 .child(icon(&icons::ARROW_LEFT))
-                .child(Ink::small().hex(0xebebebcc).line_text("Back to app"))
+                .child(
+                    Ink::small()
+                        .hex(crate::colors::INK_SECONDARY)
+                        .line_text("Back to app"),
+                )
                 .on_press(|s: &mut Workspace| s.set_settings(false)),
             )
             .child(el().grow(1.).h_full().window_drag());
@@ -563,8 +567,8 @@ impl Workspace {
                                 .px(ui(8.))
                                 .py(ui(5.))
                                 .radius(ui(8.))
-                                .fill(rgba(0xffffff06)),
-                            0xebebeb14,
+                                .fill(rgba(crate::colors::FILL_SUBTLE)),
+                            crate::colors::STROKE,
                         )
                         .child(crate::ui::icon_sized(&icons::SEARCH, 12.))
                         .child(col().grow(1.).min_w(0.).child(state.bare_field("search"))),
@@ -574,7 +578,7 @@ impl Workspace {
             let mut entries = col().gap(ui(2.)).child(
                 Ink::new(11.)
                     .weight(SEMIBOLD)
-                    .hex(0xebebeb66)
+                    .hex(crate::colors::INK_FAINT)
                     .text(group)
                     .px(ui(8.))
                     .pb(ui(4.)),
@@ -599,13 +603,17 @@ impl Workspace {
                             .gap(ui(10.))
                             .radius(ui(8.)),
                         page,
-                        current.then_some(rgba(0xffffff12)),
-                        rgba(0xffffff0a),
+                        current.then_some(rgba(crate::colors::STROKE)),
+                        rgba(crate::colors::FILL_HOVER),
                     )
                     .child(icon(glyph).opacity(if current { 1. } else { 0.7 }))
                     .child(
                         Ink::new(13.)
-                            .hex(if current { 0xebebebff } else { 0xebebebb3 })
+                            .hex(if current {
+                                crate::colors::INK
+                            } else {
+                                crate::colors::INK_SECONDARY
+                            })
                             .line_text(label)
                             .shrink(),
                     )
@@ -624,12 +632,21 @@ impl Workspace {
             .pt(ui(36.))
             .pb(ui(56.))
             .child(Ink::new(22.).weight(SEMIBOLD).text(section.2))
-            .child(body.hex(0xebebeb80).text(section.4).mt(ui(6.)).mb(ui(24.)));
+            .child(
+                body.hex(crate::colors::INK_MUTED)
+                    .text(section.4)
+                    .mt(ui(6.))
+                    .mb(ui(24.)),
+            );
         if let Some(error) = &state.error {
             page = page.child(body.color(rgb(0xff8888)).text(error.clone()).mb(ui(16.)));
         }
         if let Some(notice) = &state.notice {
-            page = page.child(body.hex(0xebebebb8).text(notice.clone()).mb(ui(16.)));
+            page = page.child(
+                body.hex(crate::colors::INK_SECONDARY)
+                    .text(notice.clone())
+                    .mb(ui(16.)),
+            );
         }
         page = page.child(self.settings_panel());
         let content = crate::ui::border(
@@ -646,7 +663,7 @@ impl Workspace {
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 }),
-            0xebebeb0d,
+            crate::colors::FILL_HOVER,
         )
         .child(col().w_full().items_center().child(page));
         col()
@@ -670,7 +687,7 @@ fn choice(key: impl Into<String>, label: &str, selected: Option<u32>) -> El {
         plain_button("").key(key.clone()).label(label.to_owned()),
         &key,
         Some(rgba(rest)),
-        rgba(0xffffff0d),
+        rgba(crate::colors::FILL_HOVER),
     );
     if !label.is_empty() {
         button = button.child(Ink::small().line_text(label.to_owned()));
@@ -691,13 +708,18 @@ fn pressable(base: El, key: impl Into<String>, label: &str, selected: Option<u32
         .radius(ui(6.))
         .cursor(rune::Cursor::Pointer);
     match selected {
-        Some(rest) => crate::ui::swap_fill(base, &key, Some(rgba(rest)), rgba(0xffffff0d)),
-        None => base.hover(rgba(0xffffff0d)),
+        Some(rest) => crate::ui::swap_fill(
+            base,
+            &key,
+            Some(rgba(rest)),
+            rgba(crate::colors::FILL_HOVER),
+        ),
+        None => base.hover(rgba(crate::colors::FILL_HOVER)),
     }
 }
 
 fn selected(key: impl Into<String>, label: &str, on: bool) -> El {
-    choice(key, label, on.then_some(0xffffff17))
+    choice(key, label, on.then_some(crate::colors::FILL_SELECTED))
 }
 
 fn text(ink: Ink, content: impl Into<String>) -> El {
@@ -718,12 +740,12 @@ fn section(title: impl Into<String>, description: impl Into<String>) -> El {
             .pt(ui(16.))
             .pb(ui(10.))
             .radius(ui(12.))
-            .fill(rgba(0xffffff05)),
-        0xebebeb12,
+            .fill(rgba(crate::colors::FILL_SUBTLE)),
+        crate::colors::STROKE,
     )
     .child(text(Ink::new(14.).weight(SEMIBOLD), title))
     .child(
-        text(Ink::body().hex(0xebebeb80), description)
+        text(Ink::body().hex(crate::colors::INK_MUTED), description)
             .mt(ui(3.))
             .mb(ui(8.)),
     )
@@ -734,7 +756,7 @@ fn setting_row(label: impl Into<String>) -> El {
         .items_center()
         .gap(ui(12.))
         .py(ui(11.))
-        .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
+        .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
         .border_layout()
         .child(col().grow(1.).min_w(0.).child(text(Ink::body(), label)))
 }

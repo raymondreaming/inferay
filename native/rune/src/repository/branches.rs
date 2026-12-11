@@ -290,7 +290,7 @@ impl RepositoryView {
                 .py(ui(5.))
                 .radius(ui(6.))
                 .cursor(Cursor::Pointer)
-                .hover(rgba(0xffffff0d))
+                .hover(rgba(crate::colors::FILL_HOVER))
                 .child(Ink::small().line(17.).text(text).grow(1.).shrink())
                 .on_press_tx(act(&self.path, move |view, _| {
                     if enabled {
@@ -329,10 +329,11 @@ impl RepositoryView {
                 }
             })
             .child(
-                col()
-                    .px(ui(9.))
-                    .py(ui(6.))
-                    .child(Ink::new(11.).hex(0xebebeb80).text("Show columns")),
+                col().px(ui(9.)).py(ui(6.)).child(
+                    Ink::new(11.)
+                        .hex(crate::colors::INK_MUTED)
+                        .text("Show columns"),
+                ),
             );
         for (key, text) in [
             ("date", "Date"),
