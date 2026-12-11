@@ -35,7 +35,7 @@ fn code(content: &str, runs: &[(std::ops::Range<usize>, crate::syntax::Paint)], 
 
 fn gutter(number: Option<usize>, ink: Ink) -> El {
     row().w(ui(colors::DIFF_GUTTER)).justify_end().child(label(
-        ink.hex(0xebebeb60),
+        ink.hex(crate::colors::INK_FAINT),
         number.map(|n| n.to_string()).unwrap_or_default(),
     ))
 }
@@ -53,7 +53,7 @@ impl DiffRows {
             .is_some_and(|range| i >= range[0] && i < range[1])
         {
             line = line
-                .border_sides([0., 0., 0., 2.], rgba(0xebebeb80))
+                .border_sides([0., 0., 0., 2.], rgba(crate::colors::INK_MUTED))
                 .border_layout();
         }
         let Some(data) = &self.data else {
@@ -91,7 +91,7 @@ impl DiffRows {
                             .clip_rounded(0.)
                             .fill(rgba(tint(source)))
                             .gap(ui(8.)),
-                        0xebebeb0f,
+                        crate::colors::STROKE,
                     )
                     .child(gutter(
                         source.and_then(|l| l.number),
@@ -194,11 +194,11 @@ impl RepositoryView {
                     .min_h(0.)
                     .min_w(0.)
                     .gap(ui(6.))
-                    .child(Ink::new(11.).hex(0xebebeb99).text(if side == 0 {
-                        "Before"
-                    } else {
-                        "After"
-                    }))
+                    .child(
+                        Ink::new(11.)
+                            .hex(crate::colors::INK_MUTED)
+                            .text(if side == 0 { "Before" } else { "After" }),
+                    )
                     .child(picture),
             );
         }
@@ -215,7 +215,7 @@ impl RepositoryView {
                 .cursor(Cursor::Pointer)
                 .w(ui(12.))
                 .h_full(),
-            0xebebeb0f,
+            crate::colors::STROKE,
         );
         let width = ui(12.) - 1.;
         if let Some(data) = &self.diff {
@@ -264,8 +264,8 @@ impl RepositoryView {
             el().pin(Some(0.), Some(0.), None, None)
                 .live_rect(&self.diff_thumb)
                 .radius(ui(2.))
-                .fill(rgba(0xffffff14))
-                .border(1., rgba(0xffffff55)),
+                .fill(rgba(crate::colors::STROKE))
+                .border(1., rgba(crate::colors::INK_FAINT)),
         )
         .on_drag(act_drag(&self.path, |view, drag, tx| match drag.phase {
             Phase::Down => {
@@ -350,12 +350,12 @@ impl RepositoryView {
                         .label(format!("Renamed from {original} to {path}"))
                         .child(
                             Ink::new(11.)
-                                .hex(0xebebeb80)
+                                .hex(crate::colors::INK_MUTED)
                                 .line_text(original)
                                 .key("diff-original-path")
                                 .shrink(),
                         )
-                        .child(Ink::new(11.).hex(0xebebeb80).line_text("→"));
+                        .child(Ink::new(11.).hex(crate::colors::INK_MUTED).line_text("→"));
                 }
                 title.child(Ink::new(11.).line_text(path).key("diff-path").shrink())
             });
@@ -366,8 +366,8 @@ impl RepositoryView {
                 crate::ui::swap_fill(
                     crate::ui::plain_button(""),
                     &format!("diff-mode-{text}"),
-                    Some(rgba(0xebebeb20)),
-                    rgba(0xffffff0d),
+                    Some(rgba(crate::colors::FILL_STRONG)),
+                    rgba(crate::colors::FILL_HOVER),
                 )
             } else {
                 button("")

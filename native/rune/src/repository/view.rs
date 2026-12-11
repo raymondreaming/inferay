@@ -34,7 +34,7 @@ impl RepositoryView {
                 .px(ui(8.))
                 .items_center()
                 .gap(ui(4.)),
-            0xebebeb0f,
+            crate::colors::STROKE,
         )
         .child(
             button("")
@@ -53,7 +53,7 @@ impl RepositoryView {
                 .items_center()
                 .gap(ui(4.))
                 .child(icon_sized(&icons::GIT_BRANCH, 12.))
-                .child(label(Ink::new(11.).hex(0xebebeb80), branch)),
+                .child(label(Ink::new(11.).hex(crate::colors::INK_MUTED), branch)),
         )
         .child(el().grow(1.))
         .child(
@@ -161,7 +161,7 @@ impl RepositoryView {
             let remove_view_path = self.path.clone();
             let mut entry = row().items_center().w_full().radius(ui(6.));
             if path == &self.path {
-                entry = entry.fill(rgba(0xebebeb0d));
+                entry = entry.fill(rgba(crate::colors::FILL_HOVER));
             }
             entry = entry
                 .child(
@@ -255,9 +255,15 @@ impl RepositoryView {
             if !split {
                 panel = panel.w_full().h_full().grow(1.);
             } else if on_right {
-                panel = border_left(panel.w(ui(self.changes_panel_width())).h_full(), 0xebebeb0f);
+                panel = border_left(
+                    panel.w(ui(self.changes_panel_width())).h_full(),
+                    crate::colors::STROKE,
+                );
             } else {
-                panel = border_top(panel.h(ui(self.changes_height)).w_full(), 0xebebeb0f);
+                panel = border_top(
+                    panel.h(ui(self.changes_height)).w_full(),
+                    crate::colors::STROKE,
+                );
                 if let Some([_, height]) = rune::memo::layout_size("repository-body") {
                     panel = panel.max_h(height * 0.8);
                 }
@@ -303,7 +309,7 @@ impl RepositoryView {
                 .min_w(0.)
                 .focusable(true)
                 .no_focus_ring(),
-            0xebebeb0f,
+            crate::colors::STROKE,
         )
         .on_key(
             move |s: &mut Workspace, event: &rune::KeyEvent, tx: &mut Tx| {

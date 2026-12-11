@@ -104,7 +104,7 @@ impl EditDiff {
                 .radius(ui(4.))
                 .clip_rounded(ui(4.))
                 .fill(rgba(0x181818dc)),
-            0xebebeb18,
+            crate::colors::FILL_SELECTED,
         );
         let small = Ink {
             line: None,
@@ -123,7 +123,7 @@ impl EditDiff {
             .gap(ui(6.))
             .px(ui(8.))
             .py(ui(2.))
-            .border_sides([0., 0., 1., 0.], rgba(0xebebeb0f))
+            .border_sides([0., 0., 1., 0.], rgba(crate::colors::STROKE))
             .border_layout()
             .child(
                 small
@@ -227,7 +227,7 @@ fn diff_row(
                         .unwrap_or_default(),
                 )
                 .font(text.size(colors::DIFF_NUMBER).style())
-                .color(rgba(0xebebeb60))
+                .color(rgba(crate::colors::INK_FAINT))
                 .align(Align::End)
                 .rounded_lines()
                 .offset(0., text.size(colors::DIFF_NUMBER).baseline()),

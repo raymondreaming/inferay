@@ -28,11 +28,11 @@ impl Workspace {
                 .max_h(ui(620.))
                 .padding(ui(10.))
                 .radius(ui(12.))
-                .fill(rgba(0xffffff05))
+                .fill(rgba(crate::colors::FILL_SUBTLE))
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 }),
-            0xebebeb12,
+            crate::colors::STROKE,
         )
         .child(state.field("skill-search"))
         .child(
@@ -51,25 +51,30 @@ impl Workspace {
             let name = skill["name"].as_str().unwrap_or("");
             let on = state.skill.as_ref() == Some(&id);
             library = library.child(
-                pressable(col(), id.clone(), name, on.then_some(0xffffff17))
-                    .w_full()
-                    .py(ui(8.))
-                    .mt(ui(4.))
-                    .gap(ui(2.))
-                    .child(text(Ink::small(), name))
-                    .child(text(
-                        Ink::new(11.).hex(0xebebeb80),
-                        format!(
-                            "/{}{}",
-                            skill["command"].as_str().unwrap_or(""),
-                            if skill["isBuiltIn"] == true {
-                                " · Built in"
-                            } else {
-                                ""
-                            }
-                        ),
-                    ))
-                    .on_press(move |s: &mut Workspace| s.select_skill(Some(id.clone()))),
+                pressable(
+                    col(),
+                    id.clone(),
+                    name,
+                    on.then_some(crate::colors::FILL_SELECTED),
+                )
+                .w_full()
+                .py(ui(8.))
+                .mt(ui(4.))
+                .gap(ui(2.))
+                .child(text(Ink::small(), name))
+                .child(text(
+                    Ink::new(11.).hex(crate::colors::INK_MUTED),
+                    format!(
+                        "/{}{}",
+                        skill["command"].as_str().unwrap_or(""),
+                        if skill["isBuiltIn"] == true {
+                            " · Built in"
+                        } else {
+                            ""
+                        }
+                    ),
+                ))
+                .on_press(move |s: &mut Workspace| s.select_skill(Some(id.clone()))),
             );
         }
         let mut detail = col().grow(1.).min_w(0.);
@@ -108,11 +113,19 @@ impl Workspace {
                     col()
                         .gap(ui(6.))
                         .py(ui(11.))
-                        .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
+                        .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
                         .border_layout()
-                        .child(Ink::new(11.).weight(SEMIBOLD).hex(0xebebeb80).text(label))
+                        .child(
+                            Ink::new(11.)
+                                .weight(SEMIBOLD)
+                                .hex(crate::colors::INK_MUTED)
+                                .text(label),
+                        )
                         .child(if builtin {
-                            text(Ink::body().hex(0xebebebb8), state.text(field))
+                            text(
+                                Ink::body().hex(crate::colors::INK_SECONDARY),
+                                state.text(field),
+                            )
                         } else {
                             state.field(field)
                         }),
@@ -122,7 +135,7 @@ impl Workspace {
                 .gap(ui(8.))
                 .justify_end()
                 .py(ui(10.))
-                .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
+                .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
                 .border_layout();
             if builtin {
                 actions = actions.child(button("Duplicate").key("duplicate-skill").on_press(

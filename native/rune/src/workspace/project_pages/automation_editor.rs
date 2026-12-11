@@ -54,13 +54,17 @@ impl Workspace {
         let mut buttons = row().gap(ui(8.));
         if !existing {
             buttons = buttons.child(
-                filled_button("cancel-automation-edit", "Cancel", small, 0xebebeb0d).on_press(
-                    |s: &mut Workspace| {
-                        s.project_pages.draft = Value::Null;
-                        s.project_pages.screen = "detail";
-                        s.reload_project_page();
-                    },
-                ),
+                filled_button(
+                    "cancel-automation-edit",
+                    "Cancel",
+                    small,
+                    crate::colors::FILL_HOVER,
+                )
+                .on_press(|s: &mut Workspace| {
+                    s.project_pages.draft = Value::Null;
+                    s.project_pages.screen = "detail";
+                    s.reload_project_page();
+                }),
             );
         } else {
             buttons = buttons.child(button_ink("archive-automation", "Delete…", small).on_press(
@@ -80,18 +84,27 @@ impl Workspace {
         }
         if existing {
             buttons = buttons.child(
-                filled_button("run-automation", "Run now", small, 0xebebeb0d).on_press(
-                    |s: &mut Workspace| {
-                        if s.automation_can_leave() {
-                            s.review_automation(text(&s.project_pages.draft, "id"), true);
-                        }
-                    },
-                ),
+                filled_button(
+                    "run-automation",
+                    "Run now",
+                    small,
+                    crate::colors::FILL_HOVER,
+                )
+                .on_press(|s: &mut Workspace| {
+                    if s.automation_can_leave() {
+                        s.review_automation(text(&s.project_pages.draft, "id"), true);
+                    }
+                }),
             );
         } else {
             buttons = buttons.child(
-                filled_button("save-automation", "Create", small, 0xebebeb18)
-                    .on_press(|s: &mut Workspace| s.save_automation()),
+                filled_button(
+                    "save-automation",
+                    "Create",
+                    small,
+                    crate::colors::FILL_SELECTED,
+                )
+                .on_press(|s: &mut Workspace| s.save_automation()),
             );
         }
         let title = row()
@@ -103,7 +116,7 @@ impl Workspace {
         let mut meta = side_border(
             row().items_center().flex_wrap().gap(ui(16.)).pb(ui(24.)),
             [0., 0., 1., 0.],
-            0xebebeb07,
+            crate::colors::FILL_SUBTLE,
         );
         if existing {
             meta = meta
@@ -198,7 +211,7 @@ impl Workspace {
                         .key("automation-instructions")
                         .radius(ui(12.))
                         .fill(rgb(colors::SURFACE)),
-                    0xebebeb0f,
+                    crate::colors::STROKE,
                 )
                 .child(col().padding(ui(16.)).child(state.input("instructions")))
                 .child(
@@ -237,7 +250,7 @@ impl Workspace {
                         .gap(ui(16.))
                         .py(ui(14.)),
                     [0., 0., 1., 0.],
-                    0xebebeb07,
+                    crate::colors::FILL_SUBTLE,
                 )
                 .child(setting("Project context", "Instructions, resources, and skills").shrink())
                 .child(
@@ -249,7 +262,7 @@ impl Workspace {
                             "Configure"
                         },
                         small,
-                        0xebebeb0d,
+                        crate::colors::FILL_HOVER,
                     )
                     .on_press(|s: &mut Workspace| {
                         s.project_pages.automation_configure = !s.project_pages.automation_configure
@@ -329,7 +342,7 @@ impl Workspace {
             .gap(ui(14.))
             .padding(ui(16.))
             .radius(ui(8.))
-            .fill(rgba(0xffffff05));
+            .fill(rgba(crate::colors::FILL_SUBTLE));
         for (choices, key, title) in [("resourceChoices", "resources", "Resources")] {
             let mut group = col().gap(ui(6.)).child(label(title));
             for choice in list(&state.data["catalog"], choices) {
@@ -460,7 +473,7 @@ impl Workspace {
             .fill(if enabled {
                 rgb(0x528fe8)
             } else {
-                rgba(0xebebeb20)
+                rgba(crate::colors::FILL_STRONG)
             })
             .child(knob);
         if disabled {
@@ -494,7 +507,7 @@ impl Workspace {
             format!("automation-dropdown-{key}"),
             "",
             Ink::new(12.),
-            (!quiet).then_some(0xebebeb0d),
+            (!quiet).then_some(crate::colors::FILL_HOVER),
             radius,
         )
         .label(title.to_owned())
@@ -502,7 +515,7 @@ impl Workspace {
         .px(ui(10.))
         .h(ui(28.));
         if !quiet {
-            dropdown = border(dropdown, 0xebebeb08);
+            dropdown = border(dropdown, crate::colors::FILL_SUBTLE);
         } else {
             dropdown = border(dropdown, 0x00000000);
         }

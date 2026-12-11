@@ -91,7 +91,7 @@ impl Workspace {
         if self.appearance == Appearance::Glass {
             root = root.child(
                 el().pin(Some(0.), Some(0.), Some(0.), Some(0.))
-                    .fill(rgba(0xebebeb08)),
+                    .fill(rgba(crate::colors::FILL_SUBTLE)),
             );
         }
         if self.settings {
@@ -111,7 +111,7 @@ impl Workspace {
                 .radius(ui(12.))
                 .clip_rounded(ui(12.))
                 .fill(canvas),
-            0xebebeb0a,
+            crate::colors::FILL_HOVER,
         );
         if self.project_pages.page.is_some() {
             card = card.child(self.project_page());
@@ -196,11 +196,11 @@ impl Workspace {
                 crate::ui::swap_fill(
                     tab,
                     &format!("project-{i}"),
-                    Some(rgba(0xebebeb17)),
-                    rgba(0xebebeb10),
+                    Some(rgba(crate::colors::FILL_SELECTED)),
+                    rgba(crate::colors::STROKE),
                 )
             } else {
-                tab.hover(rgba(0xebebeb10))
+                tab.hover(rgba(crate::colors::STROKE))
             };
             tab = tab
                 .child(icon(&icons::FOLDER))
@@ -453,8 +453,8 @@ impl Workspace {
                 item = crate::ui::swap_fill(
                     item,
                     &format!("page-{name}"),
-                    Some(rgba(0xebebeb10)),
-                    rgba(0xffffff0d),
+                    Some(rgba(crate::colors::STROKE)),
+                    rgba(crate::colors::FILL_HOVER),
                 );
             }
             content = content.child(
@@ -535,7 +535,7 @@ impl Workspace {
                     ),
             );
         }
-        content = content.child(el().h(ui(1.)).fill(rgba(0xebebeb0f)).my(ui(14.)));
+        content = content.child(el().h(ui(1.)).fill(rgba(crate::colors::STROKE)).my(ui(14.)));
         for (i, chat) in self.conversations.iter().enumerate() {
             if chat.closed || chat.project != self.project {
                 continue;
@@ -552,18 +552,25 @@ impl Workspace {
                 .py(ui(8.))
                 .mb(ui(3.))
                 .radius(ui(6.))
-                .border(1., if selected { rgba(0xebebeb0f) } else { rgba(0) })
+                .border(
+                    1.,
+                    if selected {
+                        rgba(crate::colors::STROKE)
+                    } else {
+                        rgba(0)
+                    },
+                )
                 .border_layout()
                 .cursor(rune::Cursor::Pointer);
             item = if selected {
                 crate::ui::swap_fill(
                     item,
                     &format!("sidebar-chat-{i}"),
-                    Some(rgba(0xebebeb17)),
-                    rgba(0xebebeb0d),
+                    Some(rgba(crate::colors::FILL_SELECTED)),
+                    rgba(crate::colors::FILL_HOVER),
                 )
             } else {
-                item.hover(rgba(0xebebeb0d))
+                item.hover(rgba(crate::colors::FILL_HOVER))
             };
             content = content.child(
                 item.child(icon(&icons::CODEX))

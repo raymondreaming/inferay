@@ -103,7 +103,7 @@ pub fn icon(glyph: &'static Icon) -> El {
 pub fn icon_sized(glyph: &'static Icon, size: f32) -> El {
     rune::icon(glyph, ui(size))
         .icon_one_color()
-        .color(rgba(0xebebebb8))
+        .color(rgba(crate::colors::INK_SECONDARY))
 }
 
 pub fn border(el: El, hex: u32) -> El {
@@ -199,11 +199,11 @@ pub fn plain_button_ink(label: &str, ink: Ink) -> El {
 }
 
 pub fn button(label: &str) -> El {
-    plain_button(label).hover(rgba(0xffffff0d))
+    plain_button(label).hover(rgba(crate::colors::FILL_HOVER))
 }
 
 pub fn button_ink(label: &str, ink: Ink) -> El {
-    plain_button_ink(label, ink).hover(rgba(0xffffff0d))
+    plain_button_ink(label, ink).hover(rgba(crate::colors::FILL_HOVER))
 }
 
 pub fn menu_surface() -> El {
@@ -217,7 +217,7 @@ pub fn menu_surface() -> El {
             .radius(ui(8.))
             .clip_rounded(ui(8.))
             .fill(colors::rgb(colors::SURFACE)),
-        0xebebeb20,
+        crate::colors::FILL_STRONG,
     ))
 }
 
@@ -352,7 +352,7 @@ pub fn composer_surface(key: &str, active: bool) -> El {
             .radius(ui(12.))
             .pt(ui(8.))
             .pb(ui(8.)),
-        0xebebeb0f,
+        crate::colors::STROKE,
     )
     .fill(rgba(colors::COMPOSER));
     if active {

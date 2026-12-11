@@ -129,7 +129,7 @@ impl Workspace {
                     } else {
                         el().pin(Some(0.), Some(ui(2.)), Some(0.), None).h(ui(1.))
                     }
-                    .fill(rgba(0xebebeb18)),
+                    .fill(rgba(crate::colors::FILL_SELECTED)),
                 );
             divider = if horizontal {
                 divider

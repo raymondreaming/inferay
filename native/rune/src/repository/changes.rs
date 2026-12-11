@@ -56,9 +56,14 @@ pub(super) fn label(ink: Ink, content: impl Into<String>) -> El {
 pub(super) fn toggle_button(key: &str, selected: bool) -> El {
     let button = plain_button("").key(key.to_owned());
     if selected {
-        crate::ui::swap_fill(button, key, Some(rgba(0xebebeb20)), rgba(0xffffff0d))
+        crate::ui::swap_fill(
+            button,
+            key,
+            Some(rgba(crate::colors::FILL_STRONG)),
+            rgba(crate::colors::FILL_HOVER),
+        )
     } else {
-        button.hover(rgba(0xffffff0d))
+        button.hover(rgba(crate::colors::FILL_HOVER))
     }
 }
 
@@ -162,7 +167,7 @@ impl FileList {
                     .clip_rounded(0.)
                     .justify_end()
                     .child(label(
-                        ink.hex(0xebebeb80),
+                        ink.hex(crate::colors::INK_MUTED),
                         path.rfind('/')
                             .map(|end| path[..end + 1].to_owned())
                             .unwrap_or_default(),
@@ -192,11 +197,11 @@ impl FileList {
             crate::ui::swap_fill(
                 file_row,
                 &fill_key,
-                Some(rgba(0xebebeb17)),
-                rgba(0xebebeb0d),
+                Some(rgba(crate::colors::FILL_SELECTED)),
+                rgba(crate::colors::FILL_HOVER),
             )
         } else {
-            file_row.hover(rgba(0xebebeb0d))
+            file_row.hover(rgba(crate::colors::FILL_HOVER))
         };
         file_row = file_row
             .child(icon_sized(glyph, 12.).color(rgb(tint)))
@@ -401,17 +406,15 @@ impl RepositoryView {
                 }
             });
         if files.is_empty() {
-            return list.child(
-                col()
-                    .padding(ui(16.))
-                    .child(Ink::new(12.).hex(0xebebeb80).text(
-                        if self.selected.is_some() && self.details.is_none() {
-                            "Loading commit…"
-                        } else {
-                            "No changes"
-                        },
-                    )),
-            );
+            return list.child(col().padding(ui(16.)).child(
+                Ink::new(12.).hex(crate::colors::INK_MUTED).text(
+                    if self.selected.is_some() && self.details.is_none() {
+                        "Loading commit…"
+                    } else {
+                        "No changes"
+                    },
+                ),
+            ));
         }
         let mut changes: HashMap<String, [usize; 4]> = HashMap::new();
         if self.tree_files {
@@ -485,18 +488,18 @@ impl RepositoryView {
             .min_w(0.)
             .padding(ui(12.));
         description = if on_right {
-            let mut d = border_bottom(description.w_full(), 0xebebeb0f);
+            let mut d = border_bottom(description.w_full(), crate::colors::STROKE);
             if let Some(height) = body_height {
                 d = d.max_h(height * 0.4);
             }
             d
         } else {
-            border_right(description.w_frac(0.5).h_full(), 0xebebeb0f)
+            border_right(description.w_frac(0.5).h_full(), crate::colors::STROKE)
         };
         let mut content = col();
         if let Some(details) = self.details.as_ref() {
             let small = Ink::small();
-            let detail = Ink::detail().hex(0xebebeb80);
+            let detail = Ink::detail().hex(crate::colors::INK_MUTED);
             let hash = details.hash.clone();
             content = content
                 .child(
@@ -553,7 +556,11 @@ impl RepositoryView {
                             .text(details.message.clone()),
                     ),
                 )
-                .child(small.hex(0xebebebb8).text(details.body.clone()));
+                .child(
+                    small
+                        .hex(crate::colors::INK_SECONDARY)
+                        .text(details.body.clone()),
+                );
         }
         description.child(content)
     }
@@ -561,7 +568,10 @@ impl RepositoryView {
     pub(super) fn changes_panel(&self) -> El {
         let historical = self.selected.is_some();
         let entries = self.file_entries();
-        let mut header = border_bottom(row().items_center().h(ui(32.)).px(ui(8.)), 0xebebeb0f);
+        let mut header = border_bottom(
+            row().items_center().h(ui(32.)).px(ui(8.)),
+            crate::colors::STROKE,
+        );
         for (tree, label_text) in [(false, "Path"), (true, "Tree")] {
             let selected = self.tree_files == tree;
             let mut ink = Ink::new(11.);
@@ -621,10 +631,10 @@ impl RepositoryView {
                     .min_w(0.)
                     .min_h(0.);
                 if staged && !on_right {
-                    group = border_left(group, 0xebebeb0f);
+                    group = border_left(group, crate::colors::STROKE);
                 }
                 if staged && on_right {
-                    group = border_top(group, 0xebebeb0f);
+                    group = border_top(group, crate::colors::STROKE);
                 }
                 let mut title = row()
                     .items_center()

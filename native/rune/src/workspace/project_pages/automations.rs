@@ -284,13 +284,13 @@ impl Workspace {
                 .h_full()
                 .gap(ui(12.)),
             [0., 1., 0., 0.],
-            0xebebeb07,
+            crate::colors::FILL_SUBTLE,
         )
         .child(
             side_border(
                 row().items_center().gap(ui(8.)).padding(ui(14.)),
                 [0., 0., 1., 0.],
-                0xebebeb07,
+                crate::colors::FILL_SUBTLE,
             )
             .child(icon_sized(&icons::SEARCH, 16.))
             .child(
@@ -320,7 +320,11 @@ impl Workspace {
                 .gap(ui(6.))
                 .mx(ui(18.))
                 .mb(ui(16.))
-                .child(Ink::new(12.).hex(0xebebeb80).line_text("History"))
+                .child(
+                    Ink::new(12.)
+                        .hex(crate::colors::INK_MUTED)
+                        .line_text("History"),
+                )
                 .on_press(|s: &mut Workspace| {
                     if s.automation_can_leave() {
                         s.project_pages.screen = "history";
@@ -349,7 +353,7 @@ impl Workspace {
         }
         if !state.draft.is_null() && ["detail", "edit"].contains(&state.screen) {
             if state.screen == "detail" {
-                let tab = Ink::new(12.).hex(0xebebeb99);
+                let tab = Ink::new(12.).hex(crate::colors::INK_MUTED);
                 inner = inner.child(
                     row()
                         .gap(ui(8.))
@@ -410,7 +414,7 @@ impl Workspace {
         side_border(
             row().grow(1.).min_h(0.).min_w(0.),
             [1., 0., 0., 0.],
-            0xebebeb07,
+            crate::colors::FILL_SUBTLE,
         )
         .child(sidebar)
         .child(content)
@@ -443,7 +447,7 @@ impl Workspace {
         } else {
             "Project-wide".into()
         };
-        let meta_ink = Ink::new(11.).hex(0xebebeb80);
+        let meta_ink = Ink::new(11.).hex(crate::colors::INK_MUTED);
         let mut meta = row().gap(ui(5.)).items_center();
         if execution["kind"] == "agent" {
             meta = meta
@@ -475,7 +479,7 @@ impl Workspace {
             .mx(ui(8.))
             .radius(ui(8.));
         if selected {
-            entry = entry.fill(rgba(0xebebeb12));
+            entry = entry.fill(rgba(crate::colors::STROKE));
         }
         entry
             .child(
@@ -483,15 +487,13 @@ impl Workspace {
                     .grow(1.)
                     .min_w(0.)
                     .gap(ui(5.))
-                    .child(
-                        Ink::new(11.)
-                            .hex(0xebebeb99)
-                            .text(if a["file"]["error"].is_string() {
-                                "Needs repair".into()
-                            } else {
-                                schedule_summary(&definition["trigger"])
-                            }),
-                    )
+                    .child(Ink::new(11.).hex(crate::colors::INK_MUTED).text(
+                        if a["file"]["error"].is_string() {
+                            "Needs repair".into()
+                        } else {
+                            schedule_summary(&definition["trigger"])
+                        },
+                    ))
                     .child(
                         Ink::new(13.)
                             .weight(SEMIBOLD)
@@ -529,8 +531,8 @@ fn starters(columns: usize) -> El {
                         .padding(ui(22.))
                         .radius(ui(8.))
                         .gap(ui(12.))
-                        .hover(rgba(0xebebeb08)),
-                    0xebebeb07,
+                        .hover(rgba(crate::colors::FILL_SUBTLE)),
+                    crate::colors::FILL_SUBTLE,
                 )
                 .child(Ink::new(13.).weight(SEMIBOLD).text(name.clone()))
                 .child(label(text(starter, "description")))

@@ -200,11 +200,11 @@ impl Workspace {
                 crate::ui::swap_fill(
                     row,
                     &format!("slash-{index}-{selected}"),
-                    Some(rgba(0xebebeb17)),
-                    rgba(0xffffff0d),
+                    Some(rgba(crate::colors::FILL_SELECTED)),
+                    rgba(crate::colors::FILL_HOVER),
                 )
             } else {
-                row.hover(rgba(0xffffff0d))
+                row.hover(rgba(crate::colors::FILL_HOVER))
             };
             row = row
                 .child(Ink::small().text(format!(
@@ -218,7 +218,7 @@ impl Workspace {
                 )))
                 .child(
                     Ink::new(11.)
-                        .hex(0xebebeb80)
+                        .hex(crate::colors::INK_MUTED)
                         .text(command.description.clone()),
                 )
                 .preserve_focus_on_press(true)

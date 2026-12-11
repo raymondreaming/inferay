@@ -139,7 +139,7 @@ impl Workspace {
                     row().items_center().h(ui(28.)),
                     format!("table-{name}"),
                     &name,
-                    (name == state.table).then_some(0xffffff17),
+                    (name == state.table).then_some(crate::colors::FILL_SELECTED),
                 )
                 .w_full()
                 .clip_rounded(0.)
@@ -204,7 +204,7 @@ impl Workspace {
             .as_array()
             .cloned()
             .unwrap_or_default();
-        let mut header = row().fill(rgba(0xffffff08));
+        let mut header = row().fill(rgba(crate::colors::FILL_SUBTLE));
         for column in &columns {
             header = header.child(col().w(ui(180.)).padding(ui(8.)).child(cell_text(
                 Ink::body().weight(SEMIBOLD),
@@ -221,7 +221,7 @@ impl Workspace {
             .enumerate()
         {
             let mut line = row()
-                .border_sides([0., 0., 1., 0.], rgba(0xebebeb0f))
+                .border_sides([0., 0., 1., 0.], rgba(crate::colors::STROKE))
                 .border_layout();
             for (column, cell) in record["cells"].as_array().into_iter().flatten().enumerate() {
                 let preview = cell["value"].as_str().unwrap_or("NULL").to_owned();

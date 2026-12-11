@@ -78,7 +78,7 @@ impl RepositoryView {
     }
 
     fn graph_header(&self, layout: &GraphLayout, compact: bool) -> El {
-        let ink = Ink::new(9.).line(12.).hex(0xebebeb70);
+        let ink = Ink::new(9.).line(12.).hex(crate::colors::INK_MUTED);
         let mut header = row()
             .key("graph-header")
             .w(ui(layout.width))
@@ -97,7 +97,7 @@ impl RepositoryView {
                 .pin(None, Some(0.), Some(0.), Some(0.))
                 .w(ui(7.))
                 .cursor(Cursor::ResizeColumn)
-                .border_sides([0., 1., 0., 0.], rgba(0xebebeb30));
+                .border_sides([0., 1., 0., 0.], rgba(crate::colors::INK_FAINT));
             handle = if resizing {
                 crate::ui::swap_fill(
                     handle,
@@ -372,7 +372,7 @@ impl RepositoryView {
                             )
                             .child(
                                 Ink::small()
-                                    .hex(0xebebeb80)
+                                    .hex(crate::colors::INK_MUTED)
                                     .line_text(branch.to_owned())
                                     .shrink(),
                             );
@@ -388,7 +388,7 @@ impl RepositoryView {
                     {
                         cell = cell.child(
                             Ink::small()
-                                .hex(0xebebeb80)
+                                .hex(crate::colors::INK_MUTED)
                                 .line_text(format!(
                                     "— {}",
                                     commit.body.split_whitespace().collect::<Vec<_>>().join(" ")
@@ -401,7 +401,7 @@ impl RepositoryView {
                 }
                 _ => cell.px(ui(8.)).child(
                     Ink::detail()
-                        .hex(0xebebeb80)
+                        .hex(crate::colors::INK_MUTED)
                         .line_text(match column.as_str() {
                             "date" => {
                                 if commit.item_kind == GitGraphItemKind::WorktreeWip {
@@ -572,9 +572,12 @@ impl RepositoryView {
             ));
             if extra > 0 {
                 cell = cell.child(
-                    label(Ink::small().hex(0xebebebb8), format!("+{extra}"))
-                        .key(format!("extra-refs-{index}"))
-                        .px(ui(4.)),
+                    label(
+                        Ink::small().hex(crate::colors::INK_SECONDARY),
+                        format!("+{extra}"),
+                    )
+                    .key(format!("extra-refs-{index}"))
+                    .px(ui(4.)),
                 );
             }
             // Hovering a commit's badges spreads every branch at it below the
