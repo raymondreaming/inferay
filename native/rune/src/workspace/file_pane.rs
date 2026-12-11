@@ -144,11 +144,24 @@ impl Workspace {
             file.task = Some(crate::task::spawn(
                 async move {
                     let response = async {
-                        backend
-                            .get_or_try_init(|| Backend::connect(profile))
-                            .await?
-                            .request(reqwest::Method::GET, &request, None)
-                            .await
+                        // At launch the services may still be finishing an earlier
+                        // run, and refuse a connection for a moment: try again
+                        // for a few seconds before reporting the file unreadable.
+                        let mut attempt = 0;
+                        let backend = loop {
+                            match backend
+                                .get_or_try_init(|| Backend::connect(profile.clone()))
+                                .await
+                            {
+                                Ok(backend) => break backend.clone(),
+                                Err(_) if attempt < 10 => {
+                                    attempt += 1;
+                                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                                }
+                                Err(error) => return Err(error),
+                            }
+                        };
+                        backend.request(reqwest::Method::GET, &request, None).await
                     }
                     .await
                     .map_err(|error| format!("Could not open {path}: {error:#}"))?;
