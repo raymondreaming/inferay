@@ -2376,6 +2376,29 @@ pub fn get_git_change_summary(cwd: &str) -> Option<GitChangeSummary> {
     git_status(cwd, true).map(|status| status.change_summary())
 }
 
+/// Uncommitted work across every checkout of the repository at `cwd`: its
+/// own and each linked worktree's, so work on another branch still counts.
+pub fn get_repository_change_summary(cwd: &str) -> Option<GitChangeSummary> {
+    let mut checkouts: Vec<String> = get_git_worktrees(cwd)
+        .into_iter()
+        .filter(|worktree| !worktree.bare)
+        .map(|worktree| worktree.path)
+        .collect();
+    if checkouts.is_empty() {
+        checkouts.push(cwd.to_owned());
+    }
+    let mut total = None::<GitChangeSummary>;
+    for checkout in checkouts {
+        if let Some(summary) = get_git_change_summary(&checkout) {
+            let total = total.get_or_insert_with(GitChangeSummary::default);
+            total.files += summary.files;
+            total.additions += summary.additions;
+            total.deletions += summary.deletions;
+        }
+    }
+    total
+}
+
 fn git_status(cwd: &str, include_stats: bool) -> Option<GitStatusResult> {
     let raw = run_git(
         &[
@@ -3389,6 +3412,39 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
 #[cfg(test)]
 mod graph_layout_tests {
     use super::*;
+
+    #[test]
+    fn repository_totals_count_work_in_every_worktree() {
+        let temp = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(temp.path()).unwrap().join("repo");
+        std::fs::create_dir(&root).unwrap();
+        let cwd = root.to_str().unwrap();
+        let git = |args: &[&str]| run_git(args, cwd).unwrap();
+        git(&["init", "-b", "main"]);
+        git(&["config", "user.email", "fixture@example.invalid"]);
+        git(&["config", "user.name", "Fixture"]);
+        git(&["config", "commit.gpgsign", "false"]);
+        std::fs::write(root.join("file.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-m", "Base"]);
+        let linked = root.parent().unwrap().join("linked");
+        git(&["worktree", "add", "-b", "side", linked.to_str().unwrap()]);
+        assert_eq!(
+            get_repository_change_summary(cwd),
+            Some(GitChangeSummary::default())
+        );
+        std::fs::write(linked.join("file.txt"), "one\ntwo\nthree\n").unwrap();
+        std::fs::write(root.join("file.txt"), "changed\n").unwrap();
+        assert_eq!(
+            get_repository_change_summary(cwd),
+            Some(GitChangeSummary {
+                files: 2,
+                additions: 3,
+                deletions: 1
+            }),
+            "the main checkout's change and the linked worktree's both count"
+        );
+    }
 
     #[test]
     fn history_files_preserve_literal_paths_counts_and_selected_merge_parent() {
