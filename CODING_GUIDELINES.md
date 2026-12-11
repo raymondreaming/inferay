@@ -41,4 +41,4 @@ Agents use local Git, GitHub CLI, and direct service connectors. Outbound HTTP b
 
 ## Verification
 
-Run the smallest relevant Rust tests while changing an area, then `bun run check` for the cutover gates. `bun run code` counts production Rust source without tests or vendors. Build the app with `bun run build`; `bun run dev` builds and opens the development bundle. Keep product behavior and known limitations documented; compilation alone does not establish UI parity.
+Run the smallest relevant Rust tests while changing an area, then `bun run check` for the cutover gates. Rules that must hold for every input or every order of actions are checked with [Tear](docs/tear.md). `bun run code` counts production Rust source without tests or vendors. Build the app with `bun run build`; `bun run dev` builds and opens the development bundle. Keep product behavior and known limitations documented; compilation alone does not establish UI parity.

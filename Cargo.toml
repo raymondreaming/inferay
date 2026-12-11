@@ -5,6 +5,7 @@ members = [
     "native/server",
     "native/tooling",
     "native/presentation",
+    "native/tear",
 ]
 resolver = "2"
 

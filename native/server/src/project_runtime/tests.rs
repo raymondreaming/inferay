@@ -211,6 +211,93 @@ async fn cancellation_kills_tool_and_releases_admission() {
     assert_eq!(runtime.capacity.available_permits(), 4);
 }
 
+#[tear_pbt::test(runs = 5)]
+fn each_run_request_executes_at_most_once_for_any_order_of_retries_ticks_and_stops() {
+    use tear_pbt::prelude::{r#gen as g, *};
+    let key = || g::usize_range(0..=2);
+    let step = g::one_of([
+        key().map(|key| ("run", key)),
+        key().map(|key| ("run", key)),
+        key().map(|key| ("stop", key)),
+        g::constant(("tick", 0)),
+    ]);
+    property(g::vec(step, 1..=8), |_cx, steps| {
+        let root = tempfile::tempdir().unwrap();
+        let (project, automation) = definition_files(
+            root.path(),
+            "import os,json,time\nfrom pathlib import Path\n(Path(os.environ['INFERAY_RUN_OUTPUT'])/'report.md').write_text('ran')\ntime.sleep(.05)\nprint(json.dumps({'artifacts':['report.md']}))",
+        );
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let runtime = runtime(root.path());
+                let mut runs = std::collections::BTreeMap::new();
+                runs.insert(0, approved_run(&runtime, &automation, "request-0").await);
+                for (step, key) in steps {
+                    match step {
+                        "run" => {
+                            let id = runtime
+                                .command(
+                                    ProjectFileCommand::RunAutomation {
+                                        id: automation.clone(),
+                                        request_id: format!("request-{key}"),
+                                    },
+                                    true,
+                                )
+                                .await
+                                .unwrap()["id"]
+                                .as_str()
+                                .unwrap()
+                                .to_owned();
+                            prop_assert_eq!(runs.entry(key).or_insert(id.clone()), &id);
+                        }
+                        "stop" => {
+                            if let Some(id) = runs.get(&key) {
+                                let _ = runtime
+                                    .command(ProjectFileCommand::StopRun { id: id.clone() }, true)
+                                    .await;
+                            }
+                        }
+                        _ => runtime.tick().await.unwrap(),
+                    }
+                }
+                let mut succeeded = 0;
+                for id in runs.values() {
+                    let run = tokio::time::timeout(Duration::from_secs(20), async {
+                        loop {
+                            runtime.tick().await.unwrap();
+                            let workspace =
+                                runtime.catalog(Some(project.clone()), None).await.unwrap();
+                            let run = workspace.history.runs.into_iter().find(|r| &r.id == id);
+                            if let Some(run) = run
+                                .filter(|run| !["queued", "running"].contains(&run.status.as_str()))
+                            {
+                                break run;
+                            }
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                    })
+                    .await
+                    .expect("every requested run ends");
+                    prop_assert!(
+                        ["succeeded", "cancelled"].contains(&run.status.as_str()),
+                        "{} {:?}",
+                        run.status,
+                        run.error
+                    );
+                    succeeded += usize::from(run.status == "succeeded");
+                }
+                let workspace = runtime.catalog(Some(project.clone()), None).await.unwrap();
+                prop_assert_eq!(workspace.history.artifacts.len(), succeeded);
+                prop_assert_eq!(runtime.capacity.available_permits(), 4);
+            });
+    })
+    .suppress_health_check(HealthCheck::TooSlow)
+    .check();
+}
+
 #[tokio::test]
 async fn bad_artifact_rolls_back_all_outputs_and_fails_run() {
     let root = tempfile::tempdir().unwrap();
@@ -3064,6 +3151,82 @@ async fn retrying_a_chat_submission_runs_the_provider_once_and_replays_small_gap
     assert!(frames.iter().any(|frame| frame["type"] == "chat:sync"
         && frame["unchanged"] == true
         && frame["messages"].is_null()));
+}
+
+#[tear_pbt::test(runs = 8)]
+fn every_chat_message_reaches_the_provider_once_for_any_retry_pattern() {
+    use tear_pbt::prelude::{r#gen as g, *};
+    let send = g::tuple((g::usize_range(0..=1), g::usize_range(0..=2), g::bool()));
+    property(g::vec(send, 1..=5), |_cx, sends| {
+        let profile = tempfile::tempdir().unwrap();
+        let (project, _) = chat_fixture(profile.path());
+        let binary = profile.path().join(".local/bin/claude");
+        let script = std::fs::read_to_string(&binary).unwrap().replace(
+            "assert 'Captured skill instructions' in str(args), args",
+            "# ordinary chat fixture",
+        );
+        std::fs::write(binary, script).unwrap();
+        let cwd = profile.path().join("projects").join(project);
+        let text = |pane: usize, message: usize| format!("task-{pane}-{message}");
+        let delivered = || {
+            ["invocations.jsonl", "followups.jsonl"]
+                .map(|file| std::fs::read_to_string(cwd.join(file)).unwrap_or_default())
+                .concat()
+        };
+        let mut rounds = Vec::<Vec<(usize, usize)>>::new();
+        for (pane, message, overlap) in sends.iter().copied() {
+            match rounds.last_mut().filter(|_| overlap) {
+                Some(round) => round.push((pane, message)),
+                None => rounds.push(vec![(pane, message)]),
+            }
+        }
+        tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let runtime = runtime(profile.path());
+                let chat = chats(&runtime, profile.path());
+                for round in &rounds {
+                    futures_util::future::join_all(round.iter().map(|(pane, message)| {
+                        chat.send_message(crate::chat_runtime::SendMessageInput {
+                            pane_id: format!("pane-{pane}"),
+                            agent_kind: "claude".into(),
+                            client_message_id: Some(format!("message-{message}")),
+                            text: text(*pane, *message),
+                            cwd: cwd.clone(),
+                            cwd_provided: true,
+                            ..Default::default()
+                        })
+                    }))
+                    .await;
+                }
+                let _ = tokio::time::timeout(std::time::Duration::from_secs(20), async {
+                    while sends
+                        .iter()
+                        .any(|(pane, message, _)| !delivered().contains(&text(*pane, *message)))
+                    {
+                        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                    }
+                })
+                .await;
+                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                for pane in 0..=1 {
+                    let _ = chat.destroy_session(&format!("pane-{pane}")).await;
+                }
+            });
+        let delivered = delivered();
+        for (pane, message, _) in sends {
+            let text = text(pane, message);
+            prop_assert_eq!(
+                delivered.matches(&text).count(),
+                1,
+                "{text} in {rounds:?}: {delivered}"
+            );
+        }
+    })
+    .suppress_health_check(HealthCheck::TooSlow)
+    .check();
 }
 
 #[tokio::test]

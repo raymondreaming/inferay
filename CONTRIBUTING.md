@@ -10,7 +10,8 @@ Install Rust, Xcode command-line tools, and the Bun version in `.bun-version`. R
 
 - `bun run build`: build the production app in `build/rust-macos-arm64/inferay.app`.
 - `bun run build:dev`: build the separately identified development bundle (`bun run dev` also opens it).
-- `bun run check`: native dependency boundaries, Clippy, and Rust tests.
+- `bun run check`: native dependency boundaries, Clippy, Rust tests, and the Tear model tests.
+- `bun run test:tear`: the Tear model tests alone; see [testing with Tear](docs/tear.md).
 - `bun run code`: production Rust line counts, excluding tests and vendored dependencies.
 - `bun run generate:api`: regenerate the native API reference.
 - `bun run dmg`: package and validate an installer.
