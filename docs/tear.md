@@ -17,6 +17,8 @@ A crate takes `tear-pbt` as a dev-dependency and marks the test `#[tear_pbt::tes
 |---|---|
 | `incremental_patches_match_full_parsing_for_any_chunking` in `native/server/src/markdown.rs` | Applying a streamed chat's Markdown patches gives the same blocks as parsing the whole text, for any text and any chunk size |
 | `resolved_paths_never_leave_their_allowed_roots` in `native/core/tests/path_policy.rs` | An allowed path resolves to a normalized path inside the project or home root; a detour through `src/..` never changes the answer; an allowed child path stays inside its directory |
+| `every_chat_message_reaches_the_provider_once_for_any_retry_pattern` in `native/server/src/project_runtime/tests.rs` | Through the chat runtime and provider runner with a stand-in provider process: for any pattern of sends, retries and overlapping sends across two chats, each message reaches the provider exactly once |
+| `each_run_request_executes_at_most_once_for_any_order_of_retries_ticks_and_stops` in the same file | For any order of run requests, retries, scheduler ticks and stops on an automation: a request key always names one run, every run ends succeeded or cancelled, each success keeps exactly one artifact, and all capacity is released |
 
 A failure prints the minimal input and a replay line, and saves the case under the crate's `.tear-failures/` (ignored by Git) so the next `cargo test` runs it first:
 
@@ -25,7 +27,7 @@ PBT_REPLAY=tpbt1_… cargo test -p inferay-server --lib incremental_patches_matc
 PBT_MAX_RUNS=20000 cargo test -p inferay-server --lib incremental_patches_match
 ```
 
-The second line is a deeper search than the default 100 cases. Once a bug is fixed, pin its input on the property with `.example(…)`.
+The second line is a deeper search than the default 100 cases. The two `project_runtime` properties launch real processes for every case, so they run a handful of cases in the gate and turn off the slow-case health check; raise `PBT_MAX_RUNS` for a hunt. Once a bug is fixed, pin its input on the property with `.example(…)`.
 
 ## Model tests
 
@@ -56,4 +58,4 @@ Name every assertion; the name is the failure's identity in the report. Keep `ch
 
 ## Not yet covered
 
-Tear-scheduled async tasks, stand-in external services and multi-process systems are **planned**, not in use. The chat runtime, provider runner and project runs are not driven by Tear: reaching them needs a stand-in for the provider process. Tear's own guide for agents ships at `node_modules/@anomaly/tear/skills/tear/SKILL.md`.
+Tear-scheduled async tasks and multi-process systems are **planned**, not in use: the server's async owners are driven with real threads and processes, so a race found there replays its inputs but not its exact interleaving. Tear's own guide for agents ships at `node_modules/@anomaly/tear/skills/tear/SKILL.md`.
