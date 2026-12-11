@@ -122,7 +122,10 @@ fn command_k_finds_a_file_and_opens_it_once_as_a_pane() {
     for line in ["fn open() {}", "fn close() {}", "const KEY: &str = \"⌘K\";"] {
         assert!(shown.iter().any(|t| t == line), "{line} in {shown:?}");
     }
-    assert!(shown.iter().any(|t| t == "src/workspace/quick_open.rs"));
+    assert!(
+        shown.iter().any(|t| t == "src/workspace/"),
+        "the header shows the folder path"
+    );
 
     // Opening the same file again focuses the pane instead of adding another.
     click(&mut rt, "sidebar-search");
