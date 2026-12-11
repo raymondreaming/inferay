@@ -71,6 +71,37 @@ impl Ink {
         }
         style
     }
+    /// The width of one line of `content` in this style. Shaping is the
+    /// costly part of building a view, and the same labels are built on every
+    /// rebuild, so widths are kept per text, style and interface font.
+    fn line_width(&self, content: &str) -> f32 {
+        type Key = (String, u32, u32, bool, bool, &'static str);
+        thread_local! {
+            static WIDTHS: std::cell::RefCell<std::collections::HashMap<Key, f32>> =
+                std::cell::RefCell::new(std::collections::HashMap::new());
+        }
+        let style = self.style();
+        let key: Key = (
+            content.to_owned(),
+            ui(self.size).to_bits(),
+            self.weight.to_bits(),
+            self.mono,
+            self.italic,
+            crate::baseline::sans(),
+        );
+        if let Some(width) = WIDTHS.with_borrow(|widths| widths.get(&key).copied()) {
+            return width;
+        }
+        let width = rune::text::measure(content, &[], style, None).0;
+        WIDTHS.with_borrow_mut(|widths| {
+            if widths.len() >= 20_000 {
+                widths.clear();
+            }
+            widths.insert(key, width);
+        });
+        width
+    }
+
     pub fn baseline(&self) -> f32 {
         crate::baseline::correction(ui(self.size), self.line_height(), self.mono)
     }
@@ -85,7 +116,7 @@ impl Ink {
     }
     pub fn line_text(&self, content: impl Into<String>) -> El {
         let content = content.into();
-        let width = rune::text::measure(&content, &[], self.style(), None).0;
+        let width = self.line_width(&content);
         text(content)
             .font(self.style())
             .color(self.color)

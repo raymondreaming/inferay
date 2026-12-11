@@ -7,6 +7,11 @@ thread_local! {
     static METRICS: RefCell<HashMap<&'static str, (f32, f32)>> = RefCell::new(HashMap::new());
 }
 
+/// The interface font set for this frame.
+pub fn sans() -> &'static str {
+    SANS.get()
+}
+
 pub fn set_frame(sans: &'static str, scale: f32) {
     SANS.set(sans);
     SCALE.set(scale.max(1.));
