@@ -461,3 +461,50 @@ fn the_provider_menu_lists_accounts_and_choosing_one_sets_the_chats_account() {
     assert_eq!(config.agent_kind.as_str(), "codex");
     assert_eq!(config.account, "");
 }
+
+#[test]
+fn titlebar_hover_menus_close_when_the_pointer_leaves_without_entering_them() {
+    let _serial = serial();
+    let mut view = Workspace::empty();
+    view.sidebar = false;
+    let mut rt = view_runtime(view, (1200., 800.));
+    let rest = |rt: &mut Runtime<Workspace>| {
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+    };
+    let center = |rt: &Runtime<Workspace>, key: &str| {
+        rt.find(key).unwrap_or_else(|| panic!("no element {key}"))
+    };
+    rest(&mut rt);
+    // Into a trigger, then straight out to the chats: the panel must not stay.
+    for (trigger, open) in [
+        (
+            "sidebar-toggle",
+            (|s: &Workspace| s.sidebar_peek) as fn(&Workspace) -> bool,
+        ),
+        ("new-button", |s: &Workspace| s.new_menu),
+    ] {
+        let (x, y) = center(&rt, trigger);
+        rt.pointer_move(x, y);
+        rest(&mut rt);
+        assert!(open(&rt.state), "{trigger} opens its panel on hover");
+        rt.pointer_move(700., 500.);
+        rest(&mut rt);
+        assert!(
+            !open(&rt.state),
+            "{trigger} panel closes once the pointer leaves"
+        );
+    }
+    // Moving from the trigger into its panel keeps it open.
+    let (x, y) = center(&rt, "new-button");
+    rt.pointer_move(x, y);
+    rest(&mut rt);
+    let (mx, my) = center(&rt, "new-menu");
+    rt.pointer_move(mx, my);
+    rest(&mut rt);
+    assert!(
+        rt.state.new_menu,
+        "the menu stays while the pointer is on it"
+    );
+}

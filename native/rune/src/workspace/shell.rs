@@ -7,6 +7,11 @@ use crate::ui::{
 };
 use crate::zoom::ui;
 use rune::{Cx, El, Phase, col, el, row};
+use std::time::Duration;
+
+/// A titlebar hover panel opens on its trigger and closes when the pointer
+/// leaves both; this grace lets the pointer cross the gap into the panel.
+const HOVER_MENU_GRACE: Duration = Duration::from_millis(200);
 
 pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     crate::zoom::apply(s.zoom);
@@ -106,12 +111,15 @@ impl Workspace {
                 el().key("sidebar-peek-edge")
                     .pin(Some(0.), Some(0.), None, Some(0.))
                     .w(ui(8.))
-                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                    .on_hover_change(|s: &mut Workspace, inside, tx| {
                         if inside {
                             s.sidebar_peek = true;
                             s.new_menu = false;
+                        } else if !tx.is_hovered("sidebar-peek") {
+                            s.sidebar_peek = false;
                         }
-                    }),
+                    })
+                    .hover_delays(Duration::ZERO, HOVER_MENU_GRACE),
             );
         } else {
             body = body.child(self.sidebar_view(false));
@@ -284,12 +292,15 @@ impl Workspace {
                     .key("sidebar-toggle")
                     .label("Toggle sidebar")
                     .child(icon(&icons::PANEL_LEFT))
-                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                    .on_hover_change(|s: &mut Workspace, inside, tx| {
                         if inside && !s.sidebar {
                             s.sidebar_peek = true;
                             s.new_menu = false;
+                        } else if !inside && !tx.is_hovered("sidebar-peek") {
+                            s.sidebar_peek = false;
                         }
                     })
+                    .hover_delays(Duration::ZERO, HOVER_MENU_GRACE)
                     .on_press(|s: &mut Workspace| {
                         s.sidebar = !s.sidebar;
                         s.sidebar_peek = false;
@@ -300,12 +311,15 @@ impl Workspace {
                 button("New")
                     .key("new-button")
                     .child(icon_sized(&icons::PLUS, 12.))
-                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                    .on_hover_change(|s: &mut Workspace, inside, tx| {
                         if inside {
                             s.new_menu = true;
                             s.sidebar_peek = false;
+                        } else if s.new_project_name.is_none() && !tx.is_hovered("new-menu") {
+                            s.new_menu = false;
                         }
                     })
+                    .hover_delays(Duration::ZERO, HOVER_MENU_GRACE)
                     .on_press(|s: &mut Workspace| s.new_menu = true),
             )
             .child(tabs)
