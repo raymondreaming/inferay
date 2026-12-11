@@ -55,6 +55,17 @@ fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.set_zoom(s.zoom.step(-1));
     } else if chord("mod+0").matches_tx(event, tx) {
         s.set_zoom(zoom::Zoom::default());
+    } else if (chord("shift+left").matches_tx(event, tx)
+        || chord("shift+right").matches_tx(event, tx))
+        // A chat composer keeps Shift+arrows for extending its selection.
+        && !s.conversations.iter().any(|chat| chat.input.is_focused())
+    {
+        let direction = if matches!(event.key, rune::Key::Left) {
+            -1
+        } else {
+            1
+        };
+        return s.step_project(direction, tx);
     } else if matches!(event.key, rune::Key::Escape) {
         if s.settings && s.menu.is_none() {
             s.set_settings(false);

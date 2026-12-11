@@ -429,6 +429,27 @@ impl Workspace {
         self.persist_workspace_preferences(None);
     }
 
+    /// Moves to the next open workspace tab in `direction` (±1), wrapping.
+    pub(crate) fn step_project(&mut self, direction: isize, tx: &mut Tx) -> bool {
+        let open: Vec<usize> = (0..self.projects.len())
+            .filter(|&i| {
+                !self
+                    .closed_projects
+                    .contains(self.projects[i].id.as_deref().unwrap_or(""))
+            })
+            .collect();
+        let Some(current) = open.iter().position(|&i| i == self.project) else {
+            return false;
+        };
+        if open.len() < 2 {
+            return false;
+        }
+        let next = open[(current as isize + direction).rem_euclid(open.len() as isize) as usize];
+        self.select_project(next, tx);
+        self.persist_workspace_preferences(None);
+        true
+    }
+
     pub(crate) fn select_project(&mut self, index: usize, tx: &mut Tx) {
         self.closed_projects
             .remove(self.projects[index].id.as_deref().unwrap_or(""));

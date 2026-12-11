@@ -1041,6 +1041,47 @@ fn arrow_keys_reach_the_graph_after_switching_from_a_tab_whose_chat_was_focused(
 }
 
 #[test]
+fn shift_arrows_step_through_open_workspace_tabs() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut rt, _, _) = repository_workspace(directory.path());
+    rt.update(|s, _| {
+        s.projects[0].id = Some("first".into());
+        for id in ["closed", "third"] {
+            s.projects.push(crate::workspace::Project {
+                id: Some(id.into()),
+                name: id.into(),
+                repositories: Vec::new(),
+                selected_repository: None,
+                selected: 0,
+                dock: serde_json::Value::Null,
+                dock_workspace: None,
+            });
+        }
+        s.closed_projects.insert("closed".into());
+    });
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    // The focused composer keeps Shift+arrows for its own selection.
+    press(&mut rt, Key::Right, shift);
+    assert_eq!(rt.state.project, 0);
+    rt.update(|s, tx| {
+        s.conversations[0].input.edit.focused = false;
+        tx.blur();
+    });
+    frames(&mut rt, 2);
+    press(&mut rt, Key::Right, shift);
+    assert_eq!(rt.state.project, 2, "skips the closed tab");
+    press(&mut rt, Key::Right, shift);
+    assert_eq!(rt.state.project, 0, "wraps around");
+    press(&mut rt, Key::Left, shift);
+    assert_eq!(rt.state.project, 2);
+    assert!(!rt.state.repository, "plain → still owns the graph");
+}
+
+#[test]
 fn a_repository_opened_in_place_of_another_keeps_changes_beside_the_graph() {
     let _serial = serial();
     let directory = tempfile::tempdir().unwrap();
