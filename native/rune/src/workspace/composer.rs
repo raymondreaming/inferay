@@ -584,7 +584,8 @@ impl Workspace {
             .map(|r| (r.id, r.label))
             .collect(),
         };
-        let mut menu = menu_surface()
+        let mut menu = self
+            .chrome(menu_surface())
             .key(format!("composer-menu-{index}"))
             .pin(Some(ui(12.)), None, None, Some(ui(46.)))
             .w(ui(180.))

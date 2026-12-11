@@ -232,7 +232,7 @@ pub fn menu_surface() -> El {
             .radius(ui(8.))
             .clip_rounded(ui(8.))
             .fill(colors::rgb(colors::SURFACE)),
-        crate::colors::FILL_STRONG,
+        crate::colors::FILL_HOVER,
     ))
 }
 

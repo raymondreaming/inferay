@@ -46,6 +46,19 @@ impl Workspace {
         (shell, canvas)
     }
 
+    /// Floating chrome (the sidebar preview and the New menu) in the top bar's
+    /// own look: solid in Dark, and the same see-through tint, frosted, over a
+    /// scene or desktop glass.
+    pub(crate) fn chrome(&self, el: El) -> El {
+        let alpha = match self.appearance {
+            Appearance::Dark => return el.fill(rgb(colors::SURFACE)),
+            Appearance::Glass => self.glass_opacity,
+            Appearance::Scene => self.scene_dim,
+        };
+        el.backdrop_blur(30.)
+            .fill(rgba((alpha.max(0.6) * 255.) as u32))
+    }
+
     fn root(&self) -> El {
         let (shell, canvas) = self.shell_colors();
         if self.project_picker
@@ -310,7 +323,7 @@ impl Workspace {
                 button("")
                     .key("repository-toggle")
                     .label("Toggle repository panel")
-                    .child(icon(&icons::COMMIT_GRAPH))
+                    .child(icon(&icons::GIT_BRANCH))
                     .on_press(|s: &mut Workspace| s.repository = !s.repository),
             )
     }
@@ -326,10 +339,11 @@ impl Workspace {
                 s.new_project_repository = None;
             }
         };
-        let mut menu = menu_surface()
+        let mut menu = self
+            .chrome(menu_surface())
             .key("new-menu")
             .w(ui(if self.new_project_name.is_some() {
-                300.
+                340.
             } else {
                 180.
             }))
@@ -346,72 +360,102 @@ impl Workspace {
             })
             .single_line()
             .on_submit(|s: &mut Workspace, tx| s.create_project(tx));
-            let body = Ink::body();
-            menu = menu
-                .padding(ui(10.))
-                .gap(ui(8.))
-                .child(body.text("New project"))
-                .child(input::frame(name, field));
-            menu = menu.child(
-                button(if self.new_project_repository.is_some() {
-                    "Change repository folder…"
-                } else {
-                    "Choose repository folder…"
-                })
+            let muted = Ink::small().hex(colors::INK_MUTED);
+            let choose_folder = |s: &mut Workspace| {
+                if s.new_project_task.is_some() {
+                    return;
+                }
+                crate::platform::prompt_for_paths(
+                    crate::platform::PathPrompt {
+                        files: false,
+                        directories: true,
+                        multiple: false,
+                        prompt: Some("Choose repository"),
+                    },
+                    |s, paths, _| {
+                        if s.new_project_task.is_some() {
+                            return;
+                        }
+                        let Some(name) = s.new_project_name.as_mut() else {
+                            return;
+                        };
+                        if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
+                            if name.content().trim().is_empty()
+                                && let Some(folder) = path.file_name()
+                            {
+                                name.set_content(&folder.to_string_lossy());
+                            }
+                            s.new_project_repository = Some(path);
+                        }
+                    },
+                );
+            };
+            // The repository is one row: its folder once chosen, else a prompt to choose one.
+            let mut repository = row()
                 .key("new-project-repository")
-                .on_press(|s: &mut Workspace| {
-                    if s.new_project_task.is_some() {
-                        return;
-                    }
-                    crate::platform::prompt_for_paths(
-                        crate::platform::PathPrompt {
-                            files: false,
-                            directories: true,
-                            multiple: false,
-                            prompt: Some("Choose repository"),
-                        },
-                        |s, paths, _| {
-                            if s.new_project_task.is_some() {
-                                return;
-                            }
-                            let Some(name) = s.new_project_name.as_mut() else {
-                                return;
-                            };
-                            if let Some(path) = paths.and_then(|paths| paths.into_iter().next()) {
-                                if name.content().trim().is_empty()
-                                    && let Some(folder) = path.file_name()
-                                {
-                                    name.set_content(&folder.to_string_lossy());
-                                }
-                                s.new_project_repository = Some(path);
-                            }
-                        },
-                    );
-                }),
-            );
-            if let Some(path) = &self.new_project_repository {
-                menu = menu
-                    .child(Ink::small().text(path.to_string_lossy().into_owned()))
+                .role("button")
+                .label("Choose repository folder")
+                .items_center()
+                .gap(ui(8.))
+                .h(ui(34.))
+                .px(ui(10.))
+                .radius(ui(8.))
+                .border(1., rgba(colors::FILL_HOVER))
+                .border_layout()
+                .hover(rgba(colors::FILL_HOVER))
+                .cursor(rune::Cursor::Pointer)
+                .child(icon_sized(&icons::FOLDER, 13.))
+                .on_press(choose_folder);
+            repository = match &self.new_project_repository {
+                Some(path) => repository
                     .child(
-                        button("Remove folder")
+                        Ink::small()
+                            .line_text(path.to_string_lossy().into_owned())
+                            .grow(1.)
+                            .min_w(0.),
+                    )
+                    .child(
+                        button("")
                             .key("clear-project-repository")
+                            .label("Remove folder")
+                            .w(ui(22.))
+                            .h(ui(22.))
+                            .px(ui(5.))
+                            .child(icon_sized(&icons::X, 11.))
                             .on_press(|s: &mut Workspace| {
                                 if s.new_project_task.is_none() {
                                     s.new_project_repository = None;
                                 }
                             }),
-                    );
-            }
-            menu = menu.child(Ink::small().text(
-                "Optional. Linked repositories are available to every chat in this project.",
-            ));
+                    ),
+                None => repository.child(
+                    muted
+                        .line_text("Link a repository (optional)")
+                        .grow(1.)
+                        .min_w(0.),
+                ),
+            };
+            menu = menu
+                .padding(ui(16.))
+                .gap(ui(12.))
+                .child(
+                    col()
+                        .gap(ui(3.))
+                        .child(Ink::body().weight(MEDIUM).text("New project"))
+                        .child(
+                            muted.text("Linked repositories are available to every chat in it."),
+                        ),
+                )
+                .child(input::frame(name, field))
+                .child(repository);
             if !self.status.is_empty() {
-                menu = menu.child(body.text(self.status.clone()));
+                menu = menu.child(muted.text(self.status.clone()));
             }
             menu = menu.child(
                 row()
                     .justify_end()
                     .gap(ui(6.))
+                    .mt(ui(4.))
                     .child(button("Cancel").key("cancel-new-project").on_press(
                         |s: &mut Workspace| {
                             if s.new_project_task.is_none() {
@@ -421,12 +465,22 @@ impl Workspace {
                         },
                     ))
                     .child(
-                        button(if self.new_project_task.is_some() {
-                            "Creating…"
-                        } else {
-                            "Create"
-                        })
-                        .key("create-new-project")
+                        crate::ui::swap_fill(
+                            crate::ui::plain_button_ink(
+                                if self.new_project_task.is_some() {
+                                    "Creating…"
+                                } else {
+                                    "Create"
+                                },
+                                Ink::small().weight(MEDIUM).hex(0x0d0d0dff),
+                            )
+                            .key("create-new-project")
+                            .radius(ui(7.))
+                            .px(ui(14.)),
+                            "create-new-project",
+                            Some(rgba(colors::INK)),
+                            rgba(colors::INK_SECONDARY),
+                        )
                         .on_press_tx(|s: &mut Workspace, tx| s.create_project(tx)),
                     ),
             );
@@ -470,13 +524,13 @@ impl Workspace {
             return None;
         }
         Some(shadow_lg(border(
-            el().key("sidebar-peek")
+            self.chrome(el())
+                .key("sidebar-peek")
                 .pin(Some(ui(6.)), Some(0.), None, None)
                 .w(ui(self.sidebar_width))
                 .py(ui(4.))
                 .radius(ui(10.))
                 .clip_rounded(ui(10.))
-                .fill(rgb(colors::SURFACE))
                 .on_hover_change(|s: &mut Workspace, inside, _| {
                     if !inside {
                         s.sidebar_peek = false;
