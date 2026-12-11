@@ -4,12 +4,19 @@ use crate::zoom::ui;
 use rune::{El, Phase, col, el, row};
 
 impl Workspace {
-    pub(crate) fn chat_ids(&self) -> Vec<String> {
+    /// The dock ids of the current project's panes: its chats, then its files.
+    pub(crate) fn pane_ids(&self) -> Vec<String> {
         self.conversations
             .iter()
             .enumerate()
             .filter(|(_, c)| !c.closed && c.project == self.project)
             .map(|(i, c)| c.pane.clone().unwrap_or_else(|| format!("draft-{i}")))
+            .chain(
+                self.files
+                    .iter()
+                    .filter(|file| file.project == self.project)
+                    .map(|file| file.id()),
+            )
             .collect()
     }
 
@@ -22,7 +29,7 @@ impl Workspace {
     pub(crate) fn chat_grid(&self) -> El {
         let columns = self.visible_columns();
         let layout = inferay_presentation::dock::project(&serde_json::json!({
-            "ids": self.chat_ids(), "columns":3, "visibleColumns":columns, "saved":self.projects[self.project].dock
+            "ids": self.pane_ids(), "columns":3, "visibleColumns":columns, "saved":self.projects[self.project].dock
         }))
         .unwrap_or_else(|_| serde_json::json!({"tree":serde_json::Value::Null,"canvas":{}}));
         let dimensions = layout["canvas"]["minHeight"]
@@ -168,6 +175,14 @@ impl Workspace {
                         .child(self.dock_branch(&tree["second"], root, second_path)),
                 );
         }
+        let id = tree["id"].as_str().unwrap_or_default();
+        if super::file_pane::is_file_pane(id) {
+            return self
+                .files
+                .iter()
+                .position(|file| file.project == self.project && file.id() == id)
+                .map_or_else(el, |index| self.file_pane(index));
+        }
         let Some(index) = self
             .conversations
             .iter()
@@ -177,7 +192,7 @@ impl Workspace {
                     .as_deref()
                     .map(str::to_owned)
                     .unwrap_or_else(|| format!("draft-{i}"))
-                    == tree["id"].as_str().unwrap_or_default()
+                    == id
             })
             .map(|(i, _)| i)
         else {
@@ -232,12 +247,24 @@ impl Workspace {
         if cancelled {
             return;
         }
-        if let Some((workspace, legacy)) = self.projects[self.project].dock_workspace.clone() {
-            let request = serde_json::json!({
-                "workspaceId":workspace,"legacyWorkspaceId":legacy,"ids":self.chat_ids(),"columns":3,
-                "visibleColumns":self.visible_columns(),"action":{"type":"resize","path":resize.path,"ratio":ratio}
-            });
-            self.persist_workspace_preferences(Some(request));
+        self.save_dock(Some(
+            serde_json::json!({"type":"resize","path":resize.path,"ratio":ratio}),
+        ));
+    }
+
+    /// Saves the current project's panes and, with an action, the change to
+    /// their layout, so the grid reopens the same way.
+    pub(crate) fn save_dock(&mut self, action: Option<serde_json::Value>) {
+        let Some((workspace, legacy)) = self.projects[self.project].dock_workspace.clone() else {
+            return;
+        };
+        let mut request = serde_json::json!({
+            "workspaceId":workspace,"legacyWorkspaceId":legacy,"ids":self.pane_ids(),"columns":3,
+            "visibleColumns":self.visible_columns()
+        });
+        if let Some(action) = action {
+            request["action"] = action;
         }
+        self.persist_workspace_preferences(Some(request));
     }
 }

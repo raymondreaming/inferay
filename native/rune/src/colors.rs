@@ -26,6 +26,8 @@ pub const STROKE: u32 = (TEXT << 8) | 0x12;
 pub const FILL_HOVER: u32 = (TEXT << 8) | 0x0d;
 /// Raised cards and inset panels over the canvas.
 pub const FILL_SUBTLE: u32 = (TEXT << 8) | 0x08;
+/// MonoCode's accent: matched characters and other marks that call for the eye.
+pub const ACCENT: u32 = 0x459bf7;
 pub const CHAT_BODY: f32 = 12.0;
 pub const INPUT_TEXT: f32 = 13.0;
 pub const INPUT_LINE_HEIGHT: f32 = 20.0;

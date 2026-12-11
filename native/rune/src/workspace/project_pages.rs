@@ -174,7 +174,7 @@ fn text(value: &Value, key: &str) -> String {
 fn list<'a>(value: &'a Value, key: &str) -> &'a [Value] {
     value[key].as_array().map(Vec::as_slice).unwrap_or(&[])
 }
-fn query(path: &str, values: &[(&str, &str)]) -> String {
+pub(super) fn query(path: &str, values: &[(&str, &str)]) -> String {
     format!(
         "{path}?{}",
         url::form_urlencoded::Serializer::new(String::new())
