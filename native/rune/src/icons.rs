@@ -150,14 +150,15 @@ pub static X: Icon = Icon {
     view: 24.0,
     body: include_str!("../assets/icons/X.svg"),
 };
+/// Provider marks keep their own colors; see `ui::icon_sized`.
 pub static CODEX: Icon = Icon {
     name: "codex",
-    view: 24.0,
+    view: 37.0,
     body: include_str!("../assets/icons/codex.svg"),
 };
 pub static CLAUDE: Icon = Icon {
     name: "claude",
-    view: 1200.0,
+    view: 37.0,
     body: include_str!("../assets/icons/claude.svg"),
 };
 pub static GITHUB: Icon = Icon {

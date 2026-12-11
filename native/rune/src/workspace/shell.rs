@@ -573,34 +573,37 @@ impl Workspace {
                 item.hover(rgba(crate::colors::FILL_HOVER))
             };
             content = content.child(
-                item.child(icon(&icons::CODEX))
-                    .child(
-                        col()
-                            .grow(1.)
-                            .min_w(0.)
-                            .child(Ink::small().line(15.).text(chat.title.clone())),
-                    )
-                    .child(
-                        button("")
-                            .key(format!("close-chat-{i}"))
-                            .label("Close chat and stop agent")
-                            .child(icon_sized(&icons::X, 12.))
-                            .on_press(move |s: &mut Workspace| s.close_chat(i)),
-                    )
-                    .on_press_tx(move |s: &mut Workspace, tx| {
-                        s.project_pages.page = None;
-                        // A full-screen graph hides the chats; choosing one returns to them.
-                        if s.repository_expanded {
-                            s.repository = false;
-                        }
-                        s.selected = i;
-                        s.projects[s.project].selected = i;
-                        s.persist_workspace_preferences(None);
-                        s.settings = false;
-                        if !s.conversations[i].loaded && !s.conversations[i].loading {
-                            s.load_transcript(200, tx);
-                        }
-                    }),
+                item.child(crate::ui::provider_mark(
+                    chat.config.agent_kind.as_str(),
+                    16.,
+                ))
+                .child(
+                    col()
+                        .grow(1.)
+                        .min_w(0.)
+                        .child(Ink::small().line(15.).text(chat.title.clone())),
+                )
+                .child(
+                    button("")
+                        .key(format!("close-chat-{i}"))
+                        .label("Close chat and stop agent")
+                        .child(icon_sized(&icons::X, 12.))
+                        .on_press(move |s: &mut Workspace| s.close_chat(i)),
+                )
+                .on_press_tx(move |s: &mut Workspace, tx| {
+                    s.project_pages.page = None;
+                    // A full-screen graph hides the chats; choosing one returns to them.
+                    if s.repository_expanded {
+                        s.repository = false;
+                    }
+                    s.selected = i;
+                    s.projects[s.project].selected = i;
+                    s.persist_workspace_preferences(None);
+                    s.settings = false;
+                    if !s.conversations[i].loaded && !s.conversations[i].loading {
+                        s.load_transcript(200, tx);
+                    }
+                }),
             );
         }
         content = content.child(el().grow(1.)).child(
