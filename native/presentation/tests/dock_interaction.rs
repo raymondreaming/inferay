@@ -145,3 +145,34 @@ fn measured_chat_width_reflows_columns_and_restores_saved_layout() {
         assert_eq!(layout["saved"], full["saved"]);
     }
 }
+
+#[test]
+fn a_pane_whose_id_changed_keeps_its_place_and_geometry() {
+    // A new chat is laid out as a draft, then comes back under its session id.
+    let mut input =
+        json!({"ids":["chat-a","draft-1","file:/repo/a.rs"], "columns":3,"visibleColumns":3});
+    let first = inferay_presentation::dock::project(&input).unwrap();
+    input["saved"] = first["saved"].clone();
+    input["ids"] = json!(["chat-a", "chat-b", "file:/repo/a.rs"]);
+    let next = inferay_presentation::dock::project(&input).unwrap();
+    let ids = |tree: &Value| -> Vec<String> {
+        fn walk(tree: &Value, out: &mut Vec<String>) {
+            if let Some(id) = tree["id"].as_str() {
+                out.push(id.to_owned());
+            }
+            for side in ["first", "second"] {
+                if tree[side].is_object() {
+                    walk(&tree[side], out);
+                }
+            }
+        }
+        let mut out = vec![];
+        walk(tree, &mut out);
+        out
+    };
+    assert_eq!(
+        ids(&next["saved"]["tree"]),
+        ["chat-a", "chat-b", "file:/repo/a.rs"],
+        "the file stays third"
+    );
+}
