@@ -3165,6 +3165,10 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
     let mut lane_allocator = GraphLaneAllocator::default();
     let mut graph_rows = Vec::with_capacity(commits.len());
 
+    let hashes: Vec<String> = commits.iter().map(|commit| commit.hash.clone()).collect();
+    // Edges that leave a merge for a parent on the very next row, by parent:
+    // they join it there from the merge's own column.
+    let mut joins: HashMap<String, Vec<usize>> = HashMap::new();
     for (row_index, commit) in commits.iter_mut().enumerate() {
         let incoming_columns = active_lanes
             .iter()
@@ -3261,7 +3265,7 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
         rails.sort_by_key(|rail| rail.column);
 
         let mut transitions = Vec::new();
-        let convergences = incoming_columns
+        let mut convergences = incoming_columns
             .iter()
             .copied()
             .filter(|column| *column != commit_column)
@@ -3272,6 +3276,18 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
                 color_index: graph_lane_color(column),
             })
             .collect::<Vec<_>>();
+        convergences.extend(
+            joins
+                .remove(&commit.hash)
+                .into_iter()
+                .flatten()
+                .map(|column| GraphTransition {
+                    dashed: false,
+                    from_column: column,
+                    to_column: commit_column,
+                    color_index: graph_lane_color(column),
+                }),
+        );
 
         for column in &incoming_columns {
             active_lanes[*column] = None;
@@ -3290,14 +3306,19 @@ fn layout_graph(mut commits: Vec<GraphCommit>) -> (Vec<GraphCommit>, Vec<GraphRo
             let mut parent_column = lane_allocator
                 .reservation_column(parent)
                 .expect("every additional parent receives a lane reservation");
-            // A commit's edge never rides a dashed work-in-progress lane: it
-            // keeps a lane of its own and converges at the parent's row.
+            // A commit's edge never rides a dashed work-in-progress lane. A
+            // parent on the next row is joined straight from this column;
+            // a farther one gets a lane of its own to its row.
             if !dashed
                 && active_lanes
                     .get(parent_column)
                     .and_then(Option::as_ref)
                     .is_some_and(|lane| lane.1)
             {
+                if hashes.get(row_index + 1) == Some(parent) {
+                    joins.entry(parent.clone()).or_default().push(commit_column);
+                    continue;
+                }
                 parent_column = lane_allocator.first_free_column();
                 lane_allocator.schedule_column_release(parent, parent_column);
             }
@@ -3800,26 +3821,43 @@ mod graph_layout_tests {
     }
 
     #[test]
-    fn a_merge_into_the_branch_under_work_in_progress_keeps_its_own_lane() {
+    fn merges_into_the_branch_under_work_in_progress_stay_off_its_lane() {
         // Work in progress sits on main; a branch then merges main into itself.
         // Its edge to main must not ride the dashed work-in-progress lane.
-        let input: Vec<_> = [
-            ("inferay-wip-current:/repo", vec!["m"]),
-            ("x", vec!["p", "m"]),
-            ("m", vec!["q"]),
-            ("p", vec!["q"]),
-            ("q", vec![]),
-        ]
-        .into_iter()
-        .map(|(hash, parents)| GraphCommit {
-            hash: hash.into(),
-            parents: parents.into_iter().map(Into::into).collect(),
-            ..Default::default()
-        })
-        .collect();
-        let (commits, rows) = layout_graph(input);
+        let graph = |rows: &[(&str, &[&str])]| {
+            layout_graph(
+                rows.iter()
+                    .map(|(hash, parents)| GraphCommit {
+                        hash: (*hash).into(),
+                        parents: parents.iter().map(|parent| (*parent).into()).collect(),
+                        ..Default::default()
+                    })
+                    .collect(),
+            )
+        };
+        // Main right below the merge: the edge joins it from the merge's column.
+        let (commits, rows) = graph(&[
+            ("inferay-wip-current:/repo", &["m"]),
+            ("x", &["p", "m"]),
+            ("m", &["q"]),
+            ("p", &["q"]),
+            ("q", &[]),
+        ]);
         let (wip, merge, main) = (commits[0].column, commits[1].column, commits[2].column);
         assert_eq!(wip, main);
+        assert!(rows[1].transitions.is_empty(), "no hook out of the merge");
+        assert!(rows[2].convergences.iter().any(|convergence| {
+            convergence.from_column == merge && convergence.to_column == main && !convergence.dashed
+        }));
+        // Main further down: the edge keeps a lane of its own until main's row.
+        let (commits, rows) = graph(&[
+            ("inferay-wip-current:/repo", &["m"]),
+            ("x", &["p", "m"]),
+            ("p", &["q"]),
+            ("m", &["q"]),
+            ("q", &[]),
+        ]);
+        let (wip, merge, main) = (commits[0].column, commits[1].column, commits[3].column);
         let edge = rows[1]
             .transitions
             .iter()
@@ -3828,13 +3866,12 @@ mod graph_layout_tests {
             .to_column;
         assert_ne!(edge, wip, "the merge edge shares the dashed lane");
         assert!(
-            rows[1]
+            rows[2]
                 .rails
                 .iter()
-                .chain(&rows[2].rails)
-                .all(|rail| rail.column != edge || !rail.dashed)
+                .any(|rail| rail.column == edge && !rail.dashed)
         );
-        assert!(rows[2].convergences.iter().any(|convergence| {
+        assert!(rows[3].convergences.iter().any(|convergence| {
             convergence.from_column == edge && convergence.to_column == main && !convergence.dashed
         }));
     }
