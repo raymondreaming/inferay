@@ -670,59 +670,62 @@ impl Workspace {
         });
         let task = crate::task::guarded(move |alive| async move {
             while let Some(mut update) = incoming.recv().await {
-                for _ in 1..UPDATE_CAPACITY {
-                    let Ok(next) = incoming.try_recv() else {
-                        break;
-                    };
+                // Every update the view takes rebuilds and lays out the whole
+                // window, so a streaming chat delivers at most one per 50 ms:
+                // everything that arrived meanwhile is merged into it.
+                let paced = tokio::time::Instant::now() + std::time::Duration::from_millis(50);
+                while let Ok(next) = incoming.try_recv() {
                     update.merge(next);
                 }
                 if !alive.load(std::sync::atomic::Ordering::Acquire) {
                     return;
                 }
-                let changed = update.changed.take();
                 let total = update.total;
+                // The transcript is prepared off the main thread, then lands
+                // in the same view update as the status that came with it.
+                let prepared = match update.changed.take() {
+                    None => None,
+                    Some((start, messages)) => {
+                        let theme = crate::syntax::current_theme();
+                        let Ok(mut prepared) = tokio::task::spawn_blocking(move || {
+                            PreparedTranscript::prepare(
+                                start,
+                                messages.into_iter().map(std::sync::Arc::new),
+                                &theme,
+                            )
+                        })
+                        .await
+                        else {
+                            return;
+                        };
+                        loop {
+                            let theme = crate::syntax::current_theme();
+                            if theme == prepared.theme {
+                                break;
+                            }
+                            let Ok(next) =
+                                tokio::task::spawn_blocking(move || prepared.retheme(&theme)).await
+                            else {
+                                return;
+                            };
+                            prepared = next;
+                        }
+                        Some(prepared)
+                    }
+                };
                 let gate = alive.clone();
                 crate::task::update(move |view, _| {
                     if !gate.load(std::sync::atomic::Ordering::Acquire) {
                         return;
                     }
                     view.apply_live_update(index, update);
-                });
-                let Some((start, messages)) = changed else {
-                    continue;
-                };
-                let theme = crate::syntax::current_theme();
-                let Ok(mut prepared) = tokio::task::spawn_blocking(move || {
-                    PreparedTranscript::prepare(
-                        start,
-                        messages.into_iter().map(std::sync::Arc::new),
-                        &theme,
-                    )
-                })
-                .await
-                else {
-                    return;
-                };
-                loop {
-                    let theme = crate::syntax::current_theme();
-                    if theme == prepared.theme {
-                        break;
-                    }
-                    let Ok(next) =
-                        tokio::task::spawn_blocking(move || prepared.retheme(&theme)).await
-                    else {
-                        return;
-                    };
-                    prepared = next;
-                }
-                let gate = alive.clone();
-                crate::task::update(move |view, _| {
-                    if gate.load(std::sync::atomic::Ordering::Acquire) {
+                    if let Some(prepared) = prepared {
                         view.conversations[index]
                             .transcript
                             .publish(prepared, total);
                     }
                 });
+                tokio::time::sleep_until(paced).await;
             }
         });
         chat.live_task = Some(task);
