@@ -25,6 +25,64 @@ pub(super) fn fallback_title(message: &str) -> String {
     }
 }
 
+/// A few-word title for a chat, written by a fast model from its first
+/// message. `None` when Claude is unavailable or answers with something that
+/// is not a title, so the first-line title stays.
+pub(super) async fn generate_chat_title(
+    message: &str,
+    resolver: &AgentCommandResolver,
+) -> Option<String> {
+    let message = javascript_slice(message.trim(), 0, 2000);
+    let prompt = format!(
+        "Write a 3 to 6 word title for a chat that begins with this message. \
+         Reply with the title only, in sentence case, with no quotes and no \
+         final punctuation.\n\nMessage:\n{message}"
+    );
+    let binary = resolver.resolve_agent_binary(AgentKind::Claude);
+    let child = crate::agent_runner::spawn_direct(
+        &[
+            binary.as_os_str(),
+            OsStr::new("-p"),
+            OsStr::new(&prompt),
+            OsStr::new("--no-session-persistence"),
+            OsStr::new("--strict-mcp-config"),
+            OsStr::new("--disable-slash-commands"),
+            OsStr::new("--model"),
+            OsStr::new("claude-haiku-5-5"),
+            OsStr::new("--tools"),
+            OsStr::new(""),
+        ],
+        &std::env::temp_dir(),
+        &resolver.create_agent_env(AgentKind::Claude),
+        std::process::Stdio::null(),
+    )
+    .ok()?;
+    let output = tokio::time::timeout(std::time::Duration::from_secs(30), child.wait_with_output())
+        .await
+        .ok()?
+        .ok()?;
+    output
+        .status
+        .success()
+        .then(|| clean_title(&String::from_utf8_lossy(&output.stdout)))
+        .flatten()
+}
+
+/// The model's reply as a title: one short line, without wrapping quotes or
+/// a trailing period.
+fn clean_title(reply: &str) -> Option<String> {
+    let title = reply
+        .trim()
+        .lines()
+        .next()?
+        .trim()
+        .trim_matches(['"', '\'', '`', '*'])
+        .trim_end_matches(['.', '!'])
+        .trim();
+    (!title.is_empty() && javascript_len(title) <= 80 && usable_chat_title(title))
+        .then(|| title.to_owned())
+}
+
 enum ClaudeText<'a> {
     Delta(&'a str),
     Result(&'a str),
@@ -119,6 +177,20 @@ pub(super) async fn run_btw_chat_message(
 #[cfg(test)]
 mod title_tests {
     use super::*;
+    #[test]
+    fn model_replies_become_clean_titles() {
+        assert_eq!(
+            super::clean_title("\"Git graph curve on merge.\"\n"),
+            Some("Git graph curve on merge".into())
+        );
+        assert_eq!(super::clean_title("  \n"), None);
+        assert_eq!(
+            super::clean_title("Not logged in · Please run /login"),
+            None
+        );
+        assert_eq!(super::clean_title(&"word ".repeat(30)), None);
+    }
+
     #[test]
     fn subscription_errors_are_replaced_by_user_message_titles() {
         assert!(!usable_chat_title(

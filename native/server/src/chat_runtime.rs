@@ -1061,13 +1061,30 @@ impl ChatRuntime {
         {
             return;
         }
-        let title = self
+        if let Some(title) = self
             .persistence
             .legacy_summary(&pane)
             .await
             .filter(|title| crate::one_shot::usable_chat_title(title))
-            .unwrap_or_else(|| crate::one_shot::fallback_title(&message));
-        self.save_summary(session, title).await;
+        {
+            self.save_summary(session, title).await;
+            return;
+        }
+        // The first line names the chat at once; a written title replaces it.
+        self.save_summary(session, crate::one_shot::fallback_title(&message))
+            .await;
+        if cfg!(test) {
+            return;
+        }
+        let runtime = self.clone();
+        let session = session.clone();
+        tokio::spawn(async move {
+            if let Some(title) =
+                crate::one_shot::generate_chat_title(&message, &runtime.resolver).await
+            {
+                runtime.save_summary(&session, title).await;
+            }
+        });
     }
 
     async fn save_summary(&self, session: &Arc<Mutex<ChatSession>>, title: String) {
