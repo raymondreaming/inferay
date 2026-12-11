@@ -21,21 +21,27 @@ impl Workspace {
             .flatten()
             .find(|p| p["_id"].as_str() == state.skill.as_deref());
         let builtin = current.is_some_and(|p| p["isBuiltIn"] == true);
-        let mut library = col()
-            .key("skill-library")
-            .w(ui(250.))
-            .max_h(ui(560.))
-            .scroll(rune::ScrollSpec {
-                stick_bottom: false,
-            })
-            .child(state.field("skill-search"))
-            .child(
-                button("New skill")
-                    .key("new-skill")
-                    .mt(ui(12.))
-                    .w_full()
-                    .on_press(|s: &mut Workspace| s.select_skill(Some(String::new()))),
-            );
+        let mut library = crate::ui::border(
+            col()
+                .key("skill-library")
+                .w(ui(270.))
+                .max_h(ui(620.))
+                .padding(ui(10.))
+                .radius(ui(12.))
+                .fill(rgba(0xffffff05))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                }),
+            0xebebeb12,
+        )
+        .child(state.field("skill-search"))
+        .child(
+            button("New skill")
+                .key("new-skill")
+                .mt(ui(12.))
+                .w_full()
+                .on_press(|s: &mut Workspace| s.select_skill(Some(String::new()))),
+        );
         for skill in skills.into_iter().flatten().filter(|p| {
             format!("{} {} {}", p["name"], p["command"], p["description"])
                 .to_lowercase()
@@ -68,24 +74,56 @@ impl Workspace {
         }
         let mut detail = col().grow(1.).min_w(0.);
         if state.skill.is_none() {
-            detail = detail.child(text(
-                Ink::body(),
-                "Select a skill to view its instructions.",
-            ));
+            detail = detail.child(
+                section(
+                    "No skill selected",
+                    "Choose one from the list, or start a new skill.",
+                )
+                .child(col().pb(ui(6.))),
+            );
         } else {
+            let (title, subtitle) = match current {
+                Some(skill) => (
+                    skill["name"].as_str().unwrap_or("Skill").to_owned(),
+                    format!(
+                        "/{} · {}",
+                        skill["command"].as_str().unwrap_or(""),
+                        if builtin {
+                            "Built in, read only"
+                        } else {
+                            "Custom"
+                        }
+                    ),
+                ),
+                None => ("New skill".to_owned(), "Not saved yet".to_owned()),
+            };
+            let mut card = section(title, subtitle);
             for (label, field) in [
                 ("Name", "skill-name"),
                 ("Command", "skill-command"),
                 ("Description", "skill-description"),
                 ("Instructions", "skill-prompt"),
             ] {
-                detail = detail.child(section(label, "").child(if builtin {
-                    text(Ink::body().hex(0xebebebb8), state.text(field))
-                } else {
-                    state.field(field)
-                }));
+                card = card.child(
+                    col()
+                        .gap(ui(6.))
+                        .py(ui(11.))
+                        .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
+                        .border_layout()
+                        .child(Ink::new(11.).weight(SEMIBOLD).hex(0xebebeb80).text(label))
+                        .child(if builtin {
+                            text(Ink::body().hex(0xebebebb8), state.text(field))
+                        } else {
+                            state.field(field)
+                        }),
+                );
             }
-            let mut actions = row().gap(ui(8.));
+            let mut actions = row()
+                .gap(ui(8.))
+                .justify_end()
+                .py(ui(10.))
+                .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
+                .border_layout();
             if builtin {
                 actions = actions.child(button("Duplicate").key("duplicate-skill").on_press(
                     |s: &mut Workspace| {
@@ -166,9 +204,13 @@ impl Workspace {
                     );
                 }
             }
-            detail = detail.child(actions);
+            detail = detail.child(card.child(actions));
         }
-        row().gap(ui(24.)).child(library).child(detail)
+        row()
+            .gap(ui(20.))
+            .items_start()
+            .child(library)
+            .child(detail)
     }
 
     pub(super) fn select_skill(&mut self, id: Option<String>) {

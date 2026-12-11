@@ -613,7 +613,7 @@ impl Workspace {
             content = content.child(button("Update available").key("update-available").on_press(
                 |s: &mut Workspace| {
                     s.set_settings(true);
-                    s.settings_page("about");
+                    s.settings_page("general");
                 },
             ));
         }

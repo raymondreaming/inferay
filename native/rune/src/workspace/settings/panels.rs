@@ -3,18 +3,56 @@ use super::*;
 impl Workspace {
     pub(super) fn settings_panel(&self) -> El {
         let state = &self.settings_state;
-        let data = state.data.get(state.page).unwrap_or(&Value::Null);
-        match state.page {
-            "about" => self.about_settings(data),
-            "appearance" => self.appearance_settings(),
-            "agents" => self.agent_settings(data),
-            "workspace" => self.folder_settings(data),
-            "mcp" => self.mcp_settings(data),
-            "github" => self.github_settings(data),
-            "skills" => self.skills_settings(),
-            "database" => self.database_settings(),
-            _ => col(),
+        let mut panel = col();
+        let parts = super::parts(state.page);
+        for part in parts {
+            let title = match *part {
+                "about" => "About",
+                "appearance" => "Appearance",
+                "mcp" => "MCP servers",
+                "github" => "GitHub",
+                _ => "",
+            };
+            // Pages that combine parts label each one.
+            if parts.len() > 1 {
+                panel = panel.child(
+                    Ink::new(12.)
+                        .weight(SEMIBOLD)
+                        .hex(0xebebeb80)
+                        .text(title)
+                        .mb(ui(10.))
+                        .mt(ui(if part == &parts[0] { 0. } else { 12. })),
+                );
+            }
+            let Some(data) = state.data.get(part) else {
+                if state.loading {
+                    panel = panel.child(
+                        crate::ui::border(
+                            col()
+                                .mb(ui(20.))
+                                .padding(ui(18.))
+                                .radius(ui(12.))
+                                .fill(rgba(0xffffff05)),
+                            0xebebeb12,
+                        )
+                        .child(Ink::body().hex(0xebebeb80).text("Loading…")),
+                    );
+                }
+                continue;
+            };
+            panel = panel.child(match *part {
+                "about" => self.about_settings(data),
+                "appearance" => self.appearance_settings(),
+                "agents" => self.agent_settings(data),
+                "workspace" => self.folder_settings(data),
+                "mcp" => self.mcp_settings(data),
+                "github" => self.github_settings(data),
+                "skills" => self.skills_settings(),
+                "database" => self.database_settings(),
+                _ => col(),
+            });
         }
+        panel
     }
 
     fn about_settings(&self, data: &Value) -> El {

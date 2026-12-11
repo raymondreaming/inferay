@@ -14,69 +14,77 @@ use reqwest::Method;
 use rune::{Color, El, Icon, col, el, row};
 use serde_json::{Value, json};
 
-static SECTIONS: &[(&str, &str, &str, &Icon, &str)] = &[
+/// Settings pages as the sidebar lists them: id, group, label, icon,
+/// description, and the parts each one loads and shows, in order.
+type Section = (
+    &'static str,
+    &'static str,
+    &'static str,
+    &'static Icon,
+    &'static str,
+    &'static [&'static str],
+);
+
+static SECTIONS: &[Section] = &[
     (
-        "about",
-        "App",
-        "About & updates",
-        &icons::SPARKLES,
-        "Inferay version and software updates.",
+        "general",
+        "Inferay",
+        "General",
+        &icons::SETTINGS,
+        "Your version of Inferay, updates, and how it looks.",
+        &["about", "appearance"],
     ),
     (
-        "database",
-        "App",
-        "Database",
-        &icons::LAYOUT_GRID,
-        "Explore local tables, records, and the schema that connects them.",
-    ),
-    (
-        "appearance",
-        "App",
-        "Appearance",
-        &icons::SPARKLES,
-        "Make Inferay feel at home on your desktop.",
-    ),
-    (
-        "github",
-        "App",
-        "GitHub",
-        &icons::GIT_BRANCH,
-        "Connect your account and manage GitHub access.",
+        "workspace",
+        "Inferay",
+        "Folders",
+        &icons::FOLDER,
+        "Where Inferay looks for your repositories.",
+        &["workspace"],
     ),
     (
         "agents",
         "Agents",
-        "Providers",
-        &icons::CODEX,
-        "Configure your agents and the defaults for new chats.",
+        "Agents",
+        &icons::SPARKLES,
+        "The provider, model and instructions every new chat starts with.",
+        &["agents"],
     ),
     (
-        "mcp",
+        "connections",
         "Agents",
-        "MCP connections",
+        "Connections",
         &icons::WRENCH,
-        "Manage the tools and services available to your agents.",
+        "The MCP tools your agents can use, and your GitHub account.",
+        &["mcp", "github"],
     ),
     (
         "skills",
         "Agents",
         "Skills",
-        &icons::SPARKLES,
+        &icons::BOOKMARK,
         "Reusable instructions for your agents, available in every project.",
+        &["skills"],
     ),
     (
-        "workspace",
-        "Workspace",
-        "Folders",
-        &icons::FOLDER,
-        "Choose where Inferay looks for your repositories.",
+        "database",
+        "Advanced",
+        "Database",
+        &icons::LAYOUT_GRID,
+        "Explore local tables, records, and the schema that connects them.",
+        &["database"],
     ),
 ];
 
+fn parts(page: &str) -> &'static [&'static str] {
+    SECTIONS
+        .iter()
+        .find(|section| section.0 == page)
+        .map_or(&[], |section| section.5)
+}
+
 pub(crate) struct State {
     page: &'static str,
-    history: Vec<&'static str>,
-    history_index: usize,
     data: HashMap<&'static str, Value>,
     fields: HashMap<&'static str, TextInput>,
     baselines: HashMap<&'static str, String>,
@@ -84,7 +92,8 @@ pub(crate) struct State {
     busy: bool,
     error: Option<String>,
     notice: Option<String>,
-    task: Option<Task>,
+    /// One load per part of the open page, so each shows as it arrives.
+    tasks: Vec<Task>,
     poll: Option<Task>,
     mutation: Option<Task>,
     menu: Option<&'static str>,
@@ -119,9 +128,7 @@ impl State {
         .map(|(key, placeholder)| (key, TextInput::field(placeholder)))
         .collect();
         Self {
-            page: "agents",
-            history: vec!["agents"],
-            history_index: 0,
+            page: "general",
             data: HashMap::new(),
             fields,
             baselines: HashMap::new(),
@@ -129,7 +136,7 @@ impl State {
             busy: false,
             error: None,
             notice: None,
-            task: None,
+            tasks: Vec::new(),
             poll: None,
             mutation: None,
             menu: None,
@@ -216,7 +223,7 @@ impl Workspace {
             }
             self.load_settings(false);
         } else if !open && self.settings {
-            self.settings_state.task = None;
+            self.settings_state.tasks.clear();
             self.settings_state.poll = None;
             self.settings_state.loading = false;
             for input in self.settings_state.fields.values_mut() {
@@ -238,9 +245,6 @@ impl Workspace {
             return;
         }
         let state = &mut self.settings_state;
-        state.history.truncate(state.history_index + 1);
-        state.history.push(page);
-        state.history_index += 1;
         state.page = page;
         state.menu = None;
         state.error = None;
@@ -253,93 +257,104 @@ impl Workspace {
         self.settings_state.loading = true;
         self.settings_state.error = None;
         let page = self.settings_state.page;
-        let backend = self.backend.clone();
-        let profile = self.profile.clone();
-        let work = async move {
-            let backend = backend
-                .get_or_try_init(|| Backend::connect(profile))
-                .await?
-                .clone();
-            let get = |path: &'static str| backend.request(Method::GET, path, None);
-            let value = match page {
-                "agents" => {
-                    let (catalog, accounts, context) = tokio::try_join!(
-                        get("/api/native/provider-config"),
-                        get("/api/agents/account-status"),
-                        get("/api/agent-context?paneId=global-settings")
-                    )?;
-                    json!({"catalog": catalog, "accounts": accounts, "context": context})
-                }
-                "appearance" => {
-                    let (background, font, theme) = tokio::try_join!(
-                        get("/api/client-storage?key=inferay-app-background"),
-                        get("/api/client-storage?key=inferay-app-font"),
-                        get("/api/client-storage?key=inferay-syntax-highlight-theme")
-                    )?;
-                    json!({
-                        "background": background["entries"]["inferay-app-background"],
-                        "font": font["entries"]["inferay-app-font"],
-                        "theme": theme["entries"]["inferay-syntax-highlight-theme"]
-                    })
-                }
-                "github" => {
-                    let accounts = get(if refresh {
-                        "/api/forge/accounts?refresh=1"
-                    } else {
-                        "/api/forge/accounts"
-                    })
-                    .await?;
-                    let repos = get(if refresh {
-                        "/api/forge/repos?refresh=1&limit=100"
-                    } else {
-                        "/api/forge/repos?limit=100"
-                    })
-                    .await;
-                    json!({
-                        "accounts": accounts["accounts"],
-                        "repos": repos.as_ref().ok().map(|v| &v["repos"]),
-                        "repoError": repos.err().map(|e| e.to_string())
-                    })
-                }
-                "mcp" => {
-                    let (claude, codex) = tokio::try_join!(
-                        get(if refresh {
-                            "/api/agents/mcp-status?provider=claude&refresh=true"
-                        } else {
-                            "/api/agents/mcp-status?provider=claude"
-                        }),
-                        get(if refresh {
-                            "/api/agents/mcp-status?provider=codex&refresh=true"
-                        } else {
-                            "/api/agents/mcp-status?provider=codex"
-                        })
-                    )?;
-                    json!({"claude": claude, "codex": codex})
-                }
-                "about" => {
-                    let (info, status) =
-                        tokio::try_join!(get("/api/app-info"), get("/api/native/update"))?;
-                    json!({"info": info, "status": status})
-                }
-                "skills" => get("/api/prompts").await?,
-                "database" => get("/api/databases").await?,
-                "workspace" => get("/api/config/search-folders").await?,
-                _ => unreachable!(),
-            };
-            Ok::<_, anyhow::Error>(value)
-        };
-        self.settings_state.task = Some(crate::task::spawn(
-            work,
-            move |s: &mut Workspace, result, _| {
-                s.settings_state.loading = false;
-                match result {
-                    Ok(value) => s.settings_loaded(page, refresh, value),
-                    Err(error) => s.settings_state.error = Some(error.to_string()),
-                }
-            },
-        ));
+        self.settings_state.tasks = parts(page)
+            .iter()
+            .map(|&part| {
+                let backend = self.backend.clone();
+                let profile = self.profile.clone();
+                crate::task::spawn(
+                    async move {
+                        let backend = backend
+                            .get_or_try_init(|| Backend::connect(profile))
+                            .await?
+                            .clone();
+                        fetch_part(&backend, part, refresh).await
+                    },
+                    move |s: &mut Workspace, result, _| {
+                        s.settings_state.loading =
+                            parts(s.settings_state.page).iter().any(|other| {
+                                *other != part && !s.settings_state.data.contains_key(other)
+                            });
+                        match result {
+                            Ok(value) => s.settings_loaded(part, refresh, value),
+                            Err(error) => s.settings_state.error = Some(error.to_string()),
+                        }
+                    },
+                )
+            })
+            .collect();
     }
+}
 
+async fn fetch_part(backend: &Backend, part: &'static str, refresh: bool) -> anyhow::Result<Value> {
+    let get = |path: &'static str| backend.request(Method::GET, path, None);
+    Ok(match part {
+        "agents" => {
+            let (catalog, accounts, context) = tokio::try_join!(
+                get("/api/native/provider-config"),
+                get("/api/agents/account-status"),
+                get("/api/agent-context?paneId=global-settings")
+            )?;
+            json!({"catalog": catalog, "accounts": accounts, "context": context})
+        }
+        "appearance" => {
+            let (background, font, theme) = tokio::try_join!(
+                get("/api/client-storage?key=inferay-app-background"),
+                get("/api/client-storage?key=inferay-app-font"),
+                get("/api/client-storage?key=inferay-syntax-highlight-theme")
+            )?;
+            json!({
+                "background": background["entries"]["inferay-app-background"],
+                "font": font["entries"]["inferay-app-font"],
+                "theme": theme["entries"]["inferay-syntax-highlight-theme"]
+            })
+        }
+        "github" => {
+            let accounts = get(if refresh {
+                "/api/forge/accounts?refresh=1"
+            } else {
+                "/api/forge/accounts"
+            })
+            .await?;
+            let repos = get(if refresh {
+                "/api/forge/repos?refresh=1&limit=100"
+            } else {
+                "/api/forge/repos?limit=100"
+            })
+            .await;
+            json!({
+                "accounts": accounts["accounts"],
+                "repos": repos.as_ref().ok().map(|v| &v["repos"]),
+                "repoError": repos.err().map(|e| e.to_string())
+            })
+        }
+        "mcp" => {
+            let (claude, codex) = tokio::try_join!(
+                get(if refresh {
+                    "/api/agents/mcp-status?provider=claude&refresh=true"
+                } else {
+                    "/api/agents/mcp-status?provider=claude"
+                }),
+                get(if refresh {
+                    "/api/agents/mcp-status?provider=codex&refresh=true"
+                } else {
+                    "/api/agents/mcp-status?provider=codex"
+                })
+            )?;
+            json!({"claude": claude, "codex": codex})
+        }
+        "about" => {
+            let (info, status) = tokio::try_join!(get("/api/app-info"), get("/api/native/update"))?;
+            json!({"info": info, "status": status})
+        }
+        "skills" => get("/api/prompts").await?,
+        "database" => get("/api/databases").await?,
+        "workspace" => get("/api/config/search-folders").await?,
+        _ => unreachable!(),
+    })
+}
+
+impl Workspace {
     fn settings_loaded(&mut self, page: &'static str, refresh: bool, value: Value) {
         let state = &mut self.settings_state;
         if page == "agents" {
@@ -361,7 +376,7 @@ impl Workspace {
             state.poll = Some(crate::task::spawn(
                 async { tokio::time::sleep(std::time::Duration::from_secs(2)).await },
                 |s: &mut Workspace, _, _| {
-                    if s.settings && matches!(s.settings_state.page, "mcp" | "about") {
+                    if s.settings && matches!(s.settings_state.page, "connections" | "general") {
                         s.load_settings(false);
                     }
                 },
@@ -496,19 +511,6 @@ impl Workspace {
         }
     }
 
-    fn settings_history(&mut self, step: isize) {
-        let state = &mut self.settings_state;
-        let Some(index) = state.history_index.checked_add_signed(step) else {
-            return;
-        };
-        if index >= state.history.len() {
-            return;
-        }
-        state.history_index = index;
-        state.page = state.history[index];
-        self.load_settings(false);
-    }
-
     pub(crate) fn settings_view(&self, canvas: Color) -> El {
         let state = &self.settings_state;
         let section = SECTIONS
@@ -517,132 +519,134 @@ impl Workspace {
             .expect("settings section");
         let query = state.text("search").to_lowercase();
         let body = Ink::body();
-        let forward = button("→")
-            .key("settings-forward")
-            .label("Forward")
-            .on_press(|s: &mut Workspace| {
-                s.settings_history(1);
-            });
+        // Back always leaves settings; the sidebar is how pages are reached.
         let titlebar = titlebar_surface()
             .key("settings-titlebar")
             .pr(ui(12.))
             .gap(ui(10.))
             .child(
-                button("")
-                    .key("settings-back")
-                    .label("Back")
-                    .child(icon(&icons::ARROW_LEFT))
-                    .on_press(|s: &mut Workspace| {
-                        if s.settings_state.history_index > 0 {
-                            s.settings_history(-1);
-                        } else {
-                            s.set_settings(false);
-                        }
-                    }),
+                crate::ui::swap_fill(
+                    plain_button("")
+                        .key("settings-back")
+                        .label("Back to app")
+                        .h(ui(28.))
+                        .px(ui(10.))
+                        .gap(ui(6.))
+                        .radius(ui(8.)),
+                    "settings-back",
+                    None,
+                    rgba(0xffffff0d),
+                )
+                .child(icon(&icons::ARROW_LEFT))
+                .child(Ink::small().hex(0xebebebcc).line_text("Back to app"))
+                .on_press(|s: &mut Workspace| s.set_settings(false)),
             )
-            .child(if state.history_index + 1 >= state.history.len() {
-                forward.opacity(0.3)
-            } else {
-                forward
-            })
-            .child(body.hex(0xebebeb80).line_text("Settings").shrink())
-            .child(body.hex(0xebebeb60).line_text("/").shrink())
-            .child(body.line_text(section.2).shrink())
-            .child(el().grow(1.).h_full().window_drag())
-            .child(col().w(ui(220.)).child(state.bare_field("search")));
+            .child(el().grow(1.).h_full().window_drag());
         let mut navigation = col()
             .key("settings-navigation")
-            .w(ui(220.))
-            .padding(ui(8.))
-            .pt(ui(12.))
+            .w(ui(232.))
+            .px(ui(12.))
+            .pt(ui(4.))
+            .gap(ui(18.))
             .scroll(rune::ScrollSpec {
                 stick_bottom: false,
-            });
-        for group in ["App", "Agents", "Workspace"] {
-            let mut entries = col().mb(ui(20.)).child(
+            })
+            .child(
                 col()
-                    .px(ui(6.))
-                    .py(ui(6.))
-                    .child(Ink::new(11.).hex(0xebebeb80).text(group)),
+                    .gap(ui(10.))
+                    .child(Ink::new(20.).weight(SEMIBOLD).text("Settings").px(ui(6.)))
+                    .child(
+                        crate::ui::border(
+                            row()
+                                .items_center()
+                                .gap(ui(6.))
+                                .px(ui(8.))
+                                .py(ui(5.))
+                                .radius(ui(8.))
+                                .fill(rgba(0xffffff06)),
+                            0xebebeb14,
+                        )
+                        .child(crate::ui::icon_sized(&icons::SEARCH, 12.))
+                        .child(col().grow(1.).min_w(0.).child(state.bare_field("search"))),
+                    ),
             );
-            for &(page, _, label, glyph, _) in SECTIONS.iter().filter(|entry| {
+        for group in ["Inferay", "Agents", "Advanced"] {
+            let mut entries = col().gap(ui(2.)).child(
+                Ink::new(11.)
+                    .weight(SEMIBOLD)
+                    .hex(0xebebeb66)
+                    .text(group)
+                    .px(ui(8.))
+                    .pb(ui(4.)),
+            );
+            let mut shown = false;
+            for &(page, _, label, glyph, _, _) in SECTIONS.iter().filter(|entry| {
                 entry.1 == group
                     && format!("{} {} {}", entry.2, entry.1, entry.4)
                         .to_lowercase()
                         .contains(&query)
             }) {
+                shown = true;
+                let current = state.page == page;
                 entries = entries.child(
-                    choice(page, "", (state.page == page).then_some(0xebebeb17))
-                        .label(label)
-                        .w_full()
-                        .gap(ui(8.))
-                        .child(icon(glyph))
-                        .child(Ink::new(13.).line_text(label).shrink())
-                        .on_press(move |s: &mut Workspace| s.settings_page(page)),
+                    crate::ui::swap_fill(
+                        plain_button("")
+                            .key(page)
+                            .label(label)
+                            .w_full()
+                            .h(ui(32.))
+                            .px(ui(8.))
+                            .gap(ui(10.))
+                            .radius(ui(8.)),
+                        page,
+                        current.then_some(rgba(0xffffff12)),
+                        rgba(0xffffff0a),
+                    )
+                    .child(icon(glyph).opacity(if current { 1. } else { 0.7 }))
+                    .child(
+                        Ink::new(13.)
+                            .hex(if current { 0xebebebff } else { 0xebebebb3 })
+                            .line_text(label)
+                            .shrink(),
+                    )
+                    .on_press(move |s: &mut Workspace| s.settings_page(page)),
                 );
             }
-            navigation = navigation.child(entries);
+            if shown {
+                navigation = navigation.child(entries);
+            }
         }
+        let wide = matches!(state.page, "database" | "skills");
         let mut page = col()
             .w_full()
-            .max_w(ui(if matches!(state.page, "database" | "skills") {
-                1400.
-            } else {
-                960.
-            }))
-            .px(ui(32.))
-            .pt(ui(30.))
-            .pb(ui(48.))
-            .child(
-                row()
-                    .items_center()
-                    .child(Ink::new(20.).weight(SEMIBOLD).text(section.2).shrink())
-                    .child(el().grow(1.))
-                    .child(
-                        button("Refresh")
-                            .key("refresh-settings")
-                            .on_press(|s: &mut Workspace| s.load_settings(true)),
-                    ),
-            )
-            .child(body.hex(0xebebeb80).text(section.4).mt(ui(6.)));
-        let mut blocks: Vec<(f32, f32, El)> = vec![];
+            .max_w(ui(if wide { 1400. } else { 760. }))
+            .px(ui(40.))
+            .pt(ui(36.))
+            .pb(ui(56.))
+            .child(Ink::new(22.).weight(SEMIBOLD).text(section.2))
+            .child(body.hex(0xebebeb80).text(section.4).mt(ui(6.)).mb(ui(24.)));
         if let Some(error) = &state.error {
-            blocks.push((12., 12., body.color(rgb(0xff8888)).text(error.clone())));
+            page = page.child(body.color(rgb(0xff8888)).text(error.clone()).mb(ui(16.)));
         }
         if let Some(notice) = &state.notice {
-            blocks.push((12., 12., body.hex(0xebebebb8).text(notice.clone())));
+            page = page.child(body.hex(0xebebebb8).text(notice.clone()).mb(ui(16.)));
         }
-        if state.loading && !state.data.contains_key(state.page) {
-            blocks.push((24., 0., body.hex(0xebebeb80).text("Loading settings…")));
-        }
-        if state.data.contains_key(state.page) {
-            blocks.push((28., 0., self.settings_panel()));
-        }
-        let mut previous = 0.;
-        let count = blocks.len();
-        for (index, (top, bottom, block)) in blocks.into_iter().enumerate() {
-            let mut block = block.mt(ui(f32::max(previous, top)));
-            if index + 1 == count {
-                block = block.mb(ui(bottom));
-            }
-            previous = bottom;
-            page = page.child(block);
-        }
+        page = page.child(self.settings_panel());
         let content = crate::ui::border(
             col()
                 .key("settings-content")
                 .grow(1.)
                 .min_w(0.)
                 .min_h(0.)
-                .mr(ui(6.))
-                .mb(ui(6.))
-                .radius(ui(12.))
-                .clip_rounded(ui(12.))
+                .mr(ui(8.))
+                .mb(ui(8.))
+                .radius(ui(14.))
+                .clip_rounded(ui(14.))
                 .fill(canvas)
                 .scroll(rune::ScrollSpec {
                     stick_bottom: false,
                 }),
-            0xebebeb0a,
+            0xebebeb0d,
         )
         .child(col().w_full().items_center().child(page));
         col()
@@ -705,23 +709,32 @@ fn text(ink: Ink, content: impl Into<String>) -> El {
     })
 }
 
+/// A card: its title and description, then rows divided by hairlines.
 fn section(title: impl Into<String>, description: impl Into<String>) -> El {
-    col()
-        .mb(ui(32.))
-        .child(text(Ink::new(14.).weight(SEMIBOLD), title))
-        .child(
-            text(Ink::body().hex(0xebebeb80), description)
-                .mt(ui(4.))
-                .mb(ui(12.)),
-        )
+    crate::ui::border(
+        col()
+            .mb(ui(20.))
+            .px(ui(18.))
+            .pt(ui(16.))
+            .pb(ui(10.))
+            .radius(ui(12.))
+            .fill(rgba(0xffffff05)),
+        0xebebeb12,
+    )
+    .child(text(Ink::new(14.).weight(SEMIBOLD), title))
+    .child(
+        text(Ink::body().hex(0xebebeb80), description)
+            .mt(ui(3.))
+            .mb(ui(8.)),
+    )
 }
 
 fn setting_row(label: impl Into<String>) -> El {
     row()
         .items_center()
         .gap(ui(12.))
-        .py(ui(12.))
-        .border_sides([0., 0., 1., 0.], rgba(0xebebeb0f))
+        .py(ui(11.))
+        .border_sides([1., 0., 0., 0.], rgba(0xebebeb0f))
         .border_layout()
         .child(col().grow(1.).min_w(0.).child(text(Ink::body(), label)))
 }
