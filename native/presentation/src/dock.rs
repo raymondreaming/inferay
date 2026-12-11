@@ -262,7 +262,27 @@ pub fn project(body: &Value) -> Result<Value, String> {
     let stored = saved.map(|s| &s["tree"]).or(legacy);
     let tree = stored
         .and_then(|v| serde_json::from_value::<Tree>(v.clone()).ok())
-        .and_then(|tree| tree.map(&|id| Some(Tree::Panel { id }), true));
+        .and_then(|tree| tree.map(&|id| Some(Tree::Panel { id }), true))
+        .and_then(|tree| {
+            // A pane whose id changed since the save, such as a new chat that
+            // has since got its session, keeps its place: ids that left are
+            // taken by ids that arrived, in order.
+            let before = tree.ids();
+            let renames: std::collections::HashMap<String, String> = before
+                .iter()
+                .filter(|id| !ids.contains(id))
+                .cloned()
+                .zip(ids.iter().filter(|id| !before.contains(id)).cloned())
+                .collect();
+            tree.map(
+                &|id| {
+                    Some(Tree::Panel {
+                        id: renames.get(&id).cloned().unwrap_or(id),
+                    })
+                },
+                true,
+            )
+        });
     let reset = saved.is_some_and(|s| s["preset"] != json!(preset));
     let present = tree.as_ref().map(Tree::ids).unwrap_or_default();
     let mut seen = std::collections::HashSet::new();
