@@ -152,6 +152,8 @@ pub struct Workspace {
     pub(crate) selected: usize,
     pub(crate) project: usize,
     pub(crate) sidebar: bool,
+    /// The closed sidebar shown over the chats while the pointer is at the left edge.
+    pub(crate) sidebar_peek: bool,
     pub(crate) sidebar_width: f32,
     pub(crate) zoom: crate::zoom::Zoom,
     pub(crate) sidebar_resize: Option<SidebarResize>,
@@ -281,6 +283,7 @@ impl Workspace {
             selected: 0,
             project: 0,
             sidebar: true,
+            sidebar_peek: false,
             sidebar_width: 212.,
             zoom: crate::zoom::Zoom::default(),
             sidebar_resize: None,

@@ -2,7 +2,9 @@ use super::*;
 use crate::colors::{self, rgb, rgba};
 use crate::icons;
 use crate::input;
-use crate::ui::{Ink, MEDIUM, border, button, icon, icon_sized, menu_surface, titlebar_surface};
+use crate::ui::{
+    Ink, MEDIUM, border, button, icon, icon_sized, menu_surface, shadow_lg, titlebar_surface,
+};
 use crate::zoom::ui;
 use rune::{Cx, El, Phase, col, el, row};
 
@@ -38,7 +40,8 @@ impl Workspace {
         let canvas = match self.appearance {
             Appearance::Dark => rgba((colors::CANVAS << 8) | 255),
             Appearance::Glass => rgba(0x04040478),
-            Appearance::Scene => rgba(0x03030470),
+            // The Dim setting alone darkens a scene, evenly across the window.
+            Appearance::Scene => rgba(0),
         };
         (shell, canvas)
     }
@@ -99,9 +102,18 @@ impl Workspace {
         }
         let mut body = row().grow(1.).min_h(0.).pr(ui(6.)).pb(ui(6.));
         if !self.sidebar {
-            body = body.pl(ui(6.));
+            body = body.pl(ui(6.)).child(
+                el().key("sidebar-peek-edge")
+                    .pin(Some(0.), Some(0.), None, Some(0.))
+                    .w(ui(8.))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside {
+                            s.sidebar_peek = true;
+                        }
+                    }),
+            );
         } else {
-            body = body.child(self.sidebar_view());
+            body = body.child(self.sidebar_view(false));
         }
         let mut card = border(
             row()
@@ -159,7 +171,7 @@ impl Workspace {
                 .w_full()
                 .h_full()
                 .child(self.titlebar())
-                .child(body.child(card)),
+                .child(body.child(card).children(self.sidebar_peek_view())),
         )
         .children(self.project_page_overlay())
         .children(self.new_menu_overlay())
@@ -271,16 +283,27 @@ impl Workspace {
                     .key("sidebar-toggle")
                     .label("Toggle sidebar")
                     .child(icon(&icons::PANEL_LEFT))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside && !s.sidebar {
+                            s.sidebar_peek = true;
+                        }
+                    })
                     .on_press(|s: &mut Workspace| {
                         s.sidebar = !s.sidebar;
+                        s.sidebar_peek = false;
                         s.persist_workspace_preferences(None);
                     }),
             )
             .child(
                 button("New")
                     .key("new-button")
-                    .child(icon(&icons::CHEVRON_DOWN))
-                    .on_press(|s: &mut Workspace| s.new_menu = !s.new_menu),
+                    .child(icon_sized(&icons::PLUS, 12.))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside {
+                            s.new_menu = true;
+                        }
+                    })
+                    .on_press(|s: &mut Workspace| s.new_menu = true),
             )
             .child(tabs)
             .child(
@@ -306,12 +329,17 @@ impl Workspace {
         let mut menu = menu_surface()
             .key("new-menu")
             .w(ui(if self.new_project_name.is_some() {
-                320.
+                300.
             } else {
-                240.
+                180.
             }))
-            .anchored("new-button", rune::Side::Bottom, rune::Align::Start, 0.)
-            .modal(true, close);
+            .anchored("new-button", rune::Side::Bottom, rune::Align::Start, ui(8.))
+            .modal(true, close)
+            .on_hover_change(|s: &mut Workspace, inside, _| {
+                if !inside && s.new_project_name.is_none() {
+                    s.new_menu = false;
+                }
+            });
         if let Some(name) = &self.new_project_name {
             let field = input::field(name, "new-project-name", |s: &mut Workspace| {
                 s.new_project_name.as_mut().expect("new project name")
@@ -435,10 +463,38 @@ impl Workspace {
         Some(menu)
     }
 
-    fn sidebar_view(&self) -> El {
+    /// The closed sidebar's chats and repositories, floating over the chats in
+    /// the app's surface color until the pointer leaves it.
+    fn sidebar_peek_view(&self) -> Option<El> {
+        if self.sidebar || !self.sidebar_peek {
+            return None;
+        }
+        Some(shadow_lg(border(
+            el().key("sidebar-peek")
+                .pin(Some(ui(6.)), Some(0.), None, None)
+                .w(ui(self.sidebar_width))
+                .py(ui(4.))
+                .radius(ui(10.))
+                .clip_rounded(ui(10.))
+                .fill(rgb(colors::SURFACE))
+                .on_hover_change(|s: &mut Workspace, inside, _| {
+                    if !inside {
+                        s.sidebar_peek = false;
+                    }
+                })
+                .child(self.sidebar_view(true)),
+            colors::FILL_HOVER,
+        )))
+    }
+
+    /// The sidebar, or with `peek` its compact floating form: content height,
+    /// no Settings footer and no resize handle.
+    fn sidebar_view(&self, peek: bool) -> El {
         let small = Ink::small();
         let viewport = rune::memo::layout_size("sidebar-scroll").map_or(0., |[_, h]| h);
-        let mut content = col().min_h(viewport).child(self.sidebar_search());
+        let mut content = col()
+            .min_h(if peek { 0. } else { viewport })
+            .child(self.sidebar_search());
         for name in ["Memory", "Automations"] {
             let mut item = button("")
                 .key(format!("page-{name}"))
@@ -631,6 +687,17 @@ impl Workspace {
                     }
                 }),
             );
+        }
+        if peek {
+            return col()
+                .key("sidebar-scroll")
+                .w_full()
+                .max_h(ui(460.))
+                .px(ui(8.))
+                .scroll(rune::ScrollSpec {
+                    stick_bottom: false,
+                })
+                .child(content);
         }
         content = content.child(el().grow(1.)).child(
             button("")
