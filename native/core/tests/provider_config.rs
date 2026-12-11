@@ -42,3 +42,10 @@ fn claude_chats_carry_their_own_reasoning_level() {
         "a Codex default does not set Claude's level"
     );
 }
+
+#[test]
+fn models_show_under_their_short_names() {
+    use inferay_core::provider_config::model_label;
+    assert_eq!(model_label("claude", "claude-fable-5-2"), "Fable 5.2");
+    assert_eq!(model_label("codex", "unknown-model"), "unknown-model");
+}

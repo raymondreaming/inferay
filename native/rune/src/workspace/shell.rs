@@ -582,7 +582,29 @@ impl Workspace {
                     col()
                         .grow(1.)
                         .min_w(0.)
-                        .child(Ink::small().line(15.).text(chat.title.clone())),
+                        .gap(ui(1.))
+                        .child(Ink::small().line(15.).text(chat.title.clone()))
+                        .child({
+                            // What the chat runs on, or that it is working now.
+                            let mut detail = if chat.run.is_loading {
+                                "Working".to_owned()
+                            } else {
+                                inferay_core::provider_config::model_label(
+                                    chat.config.agent_kind.as_str(),
+                                    &chat.config.model,
+                                )
+                            };
+                            if !chat.queue.is_empty() {
+                                detail.push_str(&format!(" · {} queued", chat.queue.len()));
+                            }
+                            Ink::new(10.)
+                                .hex(if chat.run.is_loading {
+                                    (crate::colors::ACCENT << 8) | 0xff
+                                } else {
+                                    crate::colors::INK_MUTED
+                                })
+                                .line_text(detail)
+                        }),
                 )
                 .child(
                     button("")

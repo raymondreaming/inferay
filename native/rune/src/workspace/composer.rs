@@ -84,12 +84,10 @@ impl Workspace {
             inferay_core::provider_config::WorkspaceAgentKind::Afk => catalog.agents.afk,
             _ => catalog.agents.codex,
         };
-        let model = definition
-            .models
-            .iter()
-            .find(|m| m.id == chat.config.model)
-            .map(|m| m.short_label.as_ref().unwrap_or(&m.label).clone())
-            .unwrap_or_else(|| chat.config.model.clone());
+        let model = inferay_core::provider_config::model_label(
+            chat.config.agent_kind.as_str(),
+            &chat.config.model,
+        );
         let reasoning = definition
             .reasoning_levels
             .iter()
