@@ -403,6 +403,9 @@ impl Workspace {
         let page = self.settings_state.page;
         let saved_defaults = path == "/api/native/provider-config";
         let saved_skill = path.starts_with("/api/prompts");
+        // Stored preferences show their new value in place; a notice above
+        // the page would shift it on every click.
+        let quiet = path == "/api/client-storage";
         let deleted_skill = saved_skill && method == Method::DELETE;
         let submitted = body.clone();
         let work = async move { backend.request(method, &path, Some(body)).await };
@@ -440,8 +443,10 @@ impl Workspace {
                         if let Some(url) = value["url"].as_str() {
                             let _ = tx.open_url(url);
                         }
-                        s.settings_state.notice =
-                            Some(value["message"].as_str().unwrap_or("Saved").to_owned());
+                        if !quiet {
+                            s.settings_state.notice =
+                                Some(value["message"].as_str().unwrap_or("Saved").to_owned());
+                        }
                         if s.settings && page == s.settings_state.page {
                             s.load_settings(false);
                         }

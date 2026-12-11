@@ -2,7 +2,9 @@ use super::*;
 use crate::colors::{self, rgb, rgba};
 use crate::icons;
 use crate::input;
-use crate::ui::{Ink, MEDIUM, border, button, icon, icon_sized, menu_surface, titlebar_surface};
+use crate::ui::{
+    Ink, MEDIUM, border, button, icon, icon_sized, menu_surface, shadow_lg, titlebar_surface,
+};
 use crate::zoom::ui;
 use rune::{Cx, El, Phase, col, el, row};
 
@@ -38,7 +40,8 @@ impl Workspace {
         let canvas = match self.appearance {
             Appearance::Dark => rgba((colors::CANVAS << 8) | 255),
             Appearance::Glass => rgba(0x04040478),
-            Appearance::Scene => rgba(0x03030470),
+            // The Dim setting alone darkens a scene, evenly across the window.
+            Appearance::Scene => rgba(0),
         };
         (shell, canvas)
     }
@@ -99,7 +102,16 @@ impl Workspace {
         }
         let mut body = row().grow(1.).min_h(0.).pr(ui(6.)).pb(ui(6.));
         if !self.sidebar {
-            body = body.pl(ui(6.));
+            body = body.pl(ui(6.)).child(
+                el().key("sidebar-peek-edge")
+                    .pin(Some(0.), Some(0.), None, Some(0.))
+                    .w(ui(8.))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside {
+                            s.sidebar_peek = true;
+                        }
+                    }),
+            );
         } else {
             body = body.child(self.sidebar_view());
         }
@@ -159,7 +171,7 @@ impl Workspace {
                 .w_full()
                 .h_full()
                 .child(self.titlebar())
-                .child(body.child(card)),
+                .child(body.child(card).children(self.sidebar_peek_view())),
         )
         .children(self.project_page_overlay())
         .children(self.new_menu_overlay())
@@ -271,8 +283,14 @@ impl Workspace {
                     .key("sidebar-toggle")
                     .label("Toggle sidebar")
                     .child(icon(&icons::PANEL_LEFT))
+                    .on_hover_change(|s: &mut Workspace, inside, _| {
+                        if inside && !s.sidebar {
+                            s.sidebar_peek = true;
+                        }
+                    })
                     .on_press(|s: &mut Workspace| {
                         s.sidebar = !s.sidebar;
+                        s.sidebar_peek = false;
                         s.persist_workspace_preferences(None);
                     }),
             )
@@ -305,12 +323,13 @@ impl Workspace {
         };
         let mut menu = menu_surface()
             .key("new-menu")
+            .fill(rgb(colors::CANVAS))
             .w(ui(if self.new_project_name.is_some() {
-                320.
+                300.
             } else {
-                240.
+                180.
             }))
-            .anchored("new-button", rune::Side::Bottom, rune::Align::Start, 0.)
+            .anchored("new-button", rune::Side::Bottom, rune::Align::Start, ui(8.))
             .modal(true, close);
         if let Some(name) = &self.new_project_name {
             let field = input::field(name, "new-project-name", |s: &mut Workspace| {
@@ -433,6 +452,29 @@ impl Workspace {
                 );
         }
         Some(menu)
+    }
+
+    /// The closed sidebar, drawn over the chats on the app's own background
+    /// until the pointer leaves it.
+    fn sidebar_peek_view(&self) -> Option<El> {
+        if self.sidebar || !self.sidebar_peek {
+            return None;
+        }
+        Some(shadow_lg(border(
+            el().key("sidebar-peek")
+                .pin(Some(ui(6.)), Some(0.), None, Some(ui(6.)))
+                .w(ui(self.sidebar_width))
+                .radius(ui(12.))
+                .clip_rounded(ui(12.))
+                .fill(rgb(colors::CANVAS))
+                .on_hover_change(|s: &mut Workspace, inside, _| {
+                    if !inside {
+                        s.sidebar_peek = false;
+                    }
+                })
+                .child(self.sidebar_view()),
+            colors::FILL_HOVER,
+        )))
     }
 
     fn sidebar_view(&self) -> El {

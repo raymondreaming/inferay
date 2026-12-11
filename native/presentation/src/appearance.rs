@@ -116,17 +116,12 @@ pub fn normalize_background(stored: &Value) -> AppBackgroundSettings {
         } else {
             AppBackgroundMode::Scene
         });
-    let blur = clamp("blur", 0.0, 20.0, 1.0);
     AppBackgroundSettings {
         version: 8,
         mode,
         id,
         dim: clamp("dim", 0.0, 85.0, 42.0),
-        blur: if matches!(version, Some(2.0 | 3.0)) {
-            blur
-        } else {
-            blur.min(1.0)
-        },
+        blur: clamp("blur", 0.0, 20.0, 1.0),
         glass_blur: if version == Some(8.0) {
             clamp("glassBlur", 0.0, 60.0, 42.0)
         } else {
