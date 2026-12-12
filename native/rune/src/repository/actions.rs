@@ -446,18 +446,44 @@ impl RepositoryView {
         entries
     }
 
+    /// The Git toolbar menu, which opens on hover like the titlebar's New menu.
+    pub(super) fn open_git_operations(&mut self) {
+        self.git_menu = Some((MenuAnchor::Button, String::new(), vec![]));
+        self.branch_menu = None;
+        self.branch_menu_task = None;
+        self.columns_menu = false;
+        self.repository_menu = false;
+    }
+
     pub(super) fn git_menu(&self) -> El {
-        let (_, hash, refs) = self.git_menu.as_ref().unwrap();
+        let (anchor, hash, refs) = self.git_menu.as_ref().unwrap();
+        let close = |s: &mut Workspace| {
+            if let Some(view) = s.current_repository_mut() {
+                view.git_menu = None;
+            }
+        };
         let mut menu = menu_surface()
             .key("git-context-menu")
             .min_w(ui(240.))
             .max_w(ui(460.))
-            .max_h(ui(560.))
-            .modal(true, |s: &mut Workspace| {
-                if let Some(view) = s.current_repository_mut() {
-                    view.git_menu = None;
-                }
-            });
+            .max_h(ui(560.));
+        // The toolbar menu hovers like the titlebar's New menu; a right-click
+        // menu holds the pointer until it is dismissed.
+        menu = match anchor {
+            MenuAnchor::Button => menu
+                .anchored(
+                    "git-operations",
+                    rune::Side::Bottom,
+                    rune::Align::Start,
+                    ui(8.),
+                )
+                .on_hover_change(move |s: &mut Workspace, inside, _| {
+                    if !inside {
+                        close(s);
+                    }
+                }),
+            MenuAnchor::Point(..) => menu.modal(true, close),
+        };
         if self
             .branch_drag
             .as_ref()

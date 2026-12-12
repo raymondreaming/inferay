@@ -252,6 +252,10 @@ pub fn button_ink(label: &str, ink: Ink) -> El {
     plain_button_ink(label, ink).hover(rgba(crate::colors::FILL_HOVER))
 }
 
+/// A hover menu opens on its trigger and closes when the pointer leaves both;
+/// this grace on the trigger's leave lets the pointer cross into the menu.
+pub const HOVER_MENU_GRACE: std::time::Duration = std::time::Duration::from_millis(200);
+
 pub fn menu_surface() -> El {
     shadow_lg(border(
         col()

@@ -1,6 +1,6 @@
 use super::testing::*;
 use super::*;
-use rune::{Key, Mods};
+use rune::{Key, Mods, Runtime};
 
 fn wip_status(files: Value) -> GitStatusResult {
     serde_json::from_value(json!({"cwd":"", "name":"", "branch":"main", "upstream":null, "ahead":0, "behind":0, "files":files})).unwrap()
@@ -125,27 +125,37 @@ fn graph_resize_clamps_horizontal_offset_before_rendering_header() {
 }
 
 #[test]
-fn git_toolbar_menu_uses_the_button_anchor() {
+fn git_toolbar_menu_opens_on_hover_below_the_button_like_the_new_menu() {
     let _serial = serial();
     let directory = tempfile::tempdir().unwrap();
     let mut rt = harness(idle_view(directory.path()), (1000., 700.));
     let button = rect(&rt, "git-operations").unwrap();
-    let mut origin = None;
-    for x in [button[0] + 3., button[0] + button[2] - 3.] {
-        click_at(&mut rt, (x, button[1] + button[3] / 2.));
-        let popup = rect(&rt, "git-context-menu").expect("menu opens");
-        assert!((popup[0] - button[0].min(1000. - popup[2])).abs() < 0.5);
-        assert!((popup[1] - (button[1] + button[3])).abs() < 0.5);
-        if let Some(origin) = origin {
-            assert_eq!([popup[0], popup[1]], origin);
-        }
-        origin = Some([popup[0], popup[1]]);
-        assert!(matches!(
-            repo(&rt).git_menu,
-            Some((MenuAnchor::Button, _, _))
-        ));
-        update(&mut rt, |s, _| s.git_menu = None);
-    }
+    let trigger = center(&rt, "git-operations");
+    let hover = |rt: &mut Runtime<Workspace>, (x, y): (f32, f32)| {
+        rt.pointer_move(x, y);
+        frames(rt, 30);
+    };
+    let open =
+        |rt: &Runtime<Workspace>| matches!(repo(rt).git_menu, Some((MenuAnchor::Button, ..)));
+    hover(&mut rt, trigger);
+    assert!(open(&rt), "hovering opens the menu without a click");
+    let popup = rect(&rt, "git-context-menu").unwrap();
+    assert!((popup[1] - (button[1] + button[3] + 8.)).abs() < 0.5);
+    assert!(popup[0] + popup[2] <= 1000.);
+    // Onto the menu keeps it; off both closes it.
+    let menu = center(&rt, "git-context-menu");
+    hover(&mut rt, menu);
+    assert!(open(&rt));
+    hover(&mut rt, (100., 600.));
+    assert!(!open(&rt), "leaving the menu closes it");
+    hover(&mut rt, trigger);
+    hover(&mut rt, (100., 600.));
+    assert!(
+        !open(&rt),
+        "leaving the button without entering the menu closes it"
+    );
+    click_at(&mut rt, trigger);
+    assert!(open(&rt), "a click still opens it");
 }
 
 #[test]

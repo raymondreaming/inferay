@@ -93,17 +93,23 @@ impl RepositoryView {
             )
             .label("Git operations")
             .child(icon_sized(&icons::CHEVRON_DOWN, 12.))
-            .on_press_tx(act(&self.path, |view, _| {
-                if view.git_menu.is_some() {
-                    view.git_menu = None;
-                } else {
-                    view.git_menu = Some((MenuAnchor::Button, String::new(), vec![]));
+            .on_hover_change({
+                let path = self.path.clone();
+                move |s: &mut Workspace, inside, tx| {
+                    let Some(view) = s.repository_views.get_mut(&path) else {
+                        return;
+                    };
+                    if inside {
+                        view.open_git_operations();
+                    } else if matches!(view.git_menu, Some((MenuAnchor::Button, ..)))
+                        && !tx.is_hovered("git-context-menu")
+                    {
+                        view.git_menu = None;
+                    }
                 }
-                view.branch_menu = None;
-                view.branch_menu_task = None;
-                view.columns_menu = false;
-                view.repository_menu = false;
-            })),
+            })
+            .hover_delays(std::time::Duration::ZERO, crate::ui::HOVER_MENU_GRACE)
+            .on_press_tx(act(&self.path, |view, _| view.open_git_operations())),
         )
         .child(
             button("")
@@ -356,13 +362,12 @@ impl RepositoryView {
         if let Some(stack) = self.ref_stack_view() {
             root = root.child(stack);
         }
-        if let Some((anchor, _, _)) = &self.git_menu {
-            let point = match anchor {
-                MenuAnchor::Button => rune::memo::window_layout("git-operations")
-                    .map_or((0., 0.), |r| (r[0], r[1] + r[3])),
-                MenuAnchor::Point(x, y) => (*x, *y),
-            };
-            root = root.child(self.snapped_popup("git-context-menu", point, self.git_menu()));
+        match &self.git_menu {
+            Some((MenuAnchor::Button, ..)) => root = root.child(self.git_menu()),
+            Some((MenuAnchor::Point(x, y), ..)) => {
+                root = root.child(self.snapped_popup("git-context-menu", (*x, *y), self.git_menu()))
+            }
+            None => {}
         }
         if self.git_prompt.is_some() {
             root = root.child(self.git_prompt());

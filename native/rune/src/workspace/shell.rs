@@ -2,16 +2,13 @@ use super::*;
 use crate::colors::{self, rgb, rgba};
 use crate::icons;
 use crate::input;
+use crate::ui::HOVER_MENU_GRACE;
 use crate::ui::{
     Ink, MEDIUM, border, button, icon, icon_sized, menu_surface, shadow_lg, titlebar_surface,
 };
 use crate::zoom::ui;
 use rune::{Cx, El, Phase, col, el, row};
 use std::time::Duration;
-
-/// A titlebar hover panel opens on its trigger and closes when the pointer
-/// leaves both; this grace lets the pointer cross the gap into the panel.
-const HOVER_MENU_GRACE: Duration = Duration::from_millis(200);
 
 pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     crate::zoom::apply(s.zoom);
