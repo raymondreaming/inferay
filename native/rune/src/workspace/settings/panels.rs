@@ -300,7 +300,15 @@ impl Workspace {
                                 // account; clicking one moves it here or back.
                                 let account_id = account["id"].as_str().unwrap_or("").to_owned();
                                 let mut chips = row().flex_wrap().gap(ui(4.)).pt(ui(4.));
-                                if !account_id.is_empty() {
+                                // Every account lists every open project, lit
+                                // under the account it uses: an added account it
+                                // was moved to, or else the default account new
+                                // chats start on. Each project is lit once.
+                                let default = account_id.is_empty();
+                                let shown = !default
+                                    || account["kind"].as_str()
+                                        == Some(self.default_config.agent_kind.as_str());
+                                if shown {
                                     for project in self.projects.iter().filter(|project| {
                                         project
                                             .id
@@ -308,18 +316,54 @@ impl Workspace {
                                             .is_some_and(|id| !self.closed_projects.contains(id))
                                     }) {
                                         let project_id = project.id.clone().unwrap_or_default();
-                                        let on = self.project_accounts.get(&project_id)
-                                            == Some(&account_id);
-                                        let choice = (!on).then(|| account_id.clone());
+                                        let assigned =
+                                            self.project_accounts.get(&project_id).filter(|id| {
+                                                self.accounts
+                                                    .iter()
+                                                    .any(|account| &account.id == *id)
+                                            });
+                                        let on = if default {
+                                            assigned.is_none()
+                                        } else {
+                                            assigned == Some(&account_id)
+                                        };
+                                        let choice = (!on && !default).then(|| account_id.clone());
                                         chips =
                                             chips.child(
-                                                selected(
-                                                    format!(
-                                                        "account-{account_id}-project-{project_id}"
+                                                // The project's account is lit in the
+                                                // accent; the others are outlined.
+                                                crate::ui::swap_fill(
+                                                    crate::ui::border(
+                                                        crate::ui::plain_button("")
+                                                            .key(format!(
+                                                                "account-{account_id}-project-{project_id}"
+                                                            ))
+                                                            .label(project.name.clone())
+                                                            .h(ui(24.))
+                                                            .px(ui(10.))
+                                                            .radius(ui(12.)),
+                                                        if on {
+                                                            (crate::colors::ACCENT << 8) | 0x80
+                                                        } else {
+                                                            crate::colors::STROKE
+                                                        },
                                                     ),
-                                                    &project.name,
-                                                    on,
+                                                    &format!("account-{account_id}-project-{project_id}"),
+                                                    on.then(|| rgba((crate::colors::ACCENT << 8) | 0x2e)),
+                                                    rgba(if on {
+                                                        (crate::colors::ACCENT << 8) | 0x40
+                                                    } else {
+                                                        crate::colors::FILL_HOVER
+                                                    }),
                                                 )
+                                                .child(text(
+                                                    Ink::small().hex(if on {
+                                                        crate::colors::INK
+                                                    } else {
+                                                        crate::colors::INK_MUTED
+                                                    }),
+                                                    project.name.clone(),
+                                                ))
                                                 .on_press(move |s: &mut Workspace| {
                                                     s.set_project_account(
                                                         project_id.clone(),

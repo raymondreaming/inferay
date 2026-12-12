@@ -163,6 +163,7 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
         name: "Aivre".into(),
         folder: "/tmp/claude-aivre".into(),
     }];
+    view.default_config = inferay_core::provider_config::resolve(&json!({"agentKind": "claude"}));
     view.settings = true;
     view.settings_state.page = "agents";
     view.settings_state.data.insert(
@@ -194,4 +195,16 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
         !rt.state.project_accounts.contains_key("aivre"),
         "clicking again unassigns it"
     );
+    // The default account lists the project too, and takes it back.
+    rt.update(|s, _| s.set_project_account("aivre".into(), Some("claude-aivre".into())));
+    rt.frame(1. / 60.);
+    let (x, y) = rt
+        .find("account--project-aivre")
+        .expect("the default account lists every project");
+    rt.pointer_move(x, y);
+    rt.frame(1. / 60.);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(!rt.state.project_accounts.contains_key("aivre"));
 }
