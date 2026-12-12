@@ -437,8 +437,17 @@ impl Workspace {
         self.persist_workspace_preferences(None);
     }
 
+    /// Switches workspace tabs for Shift or Command with ← / →.
+    pub(crate) fn step_project_key(&mut self, event: &rune::KeyEvent, tx: &mut Tx) -> bool {
+        let direction = ["shift+left", "mod+left", "shift+right", "mod+right"]
+            .iter()
+            .position(|spec| rune::Chord::parse(spec).unwrap().matches_tx(event, tx))
+            .map(|i| if i < 2 { -1 } else { 1 });
+        direction.is_some_and(|direction| self.step_project(direction, tx))
+    }
+
     /// Moves to the next open workspace tab in `direction` (±1), wrapping.
-    pub(crate) fn step_project(&mut self, direction: isize, tx: &mut Tx) -> bool {
+    fn step_project(&mut self, direction: isize, tx: &mut Tx) -> bool {
         let open: Vec<usize> = (0..self.projects.len())
             .filter(|&i| {
                 !self

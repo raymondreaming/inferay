@@ -1114,7 +1114,7 @@ fn a_repository_opened_in_place_of_another_keeps_changes_beside_the_graph() {
 }
 
 #[test]
-fn shift_arrows_switch_between_single_chat_tabs_both_ways() {
+fn shift_or_command_arrows_switch_between_single_chat_tabs() {
     let _serial = serial();
     let directory = tempfile::tempdir().unwrap();
     let (mut rt, _, _) = repository_workspace(directory.path());
@@ -1141,13 +1141,17 @@ fn shift_arrows_switch_between_single_chat_tabs_both_ways() {
         shift: true,
         ..Mods::default()
     };
-    for (key, project) in [
-        (Key::Right, 1),
-        (Key::Left, 0),
-        (Key::Right, 1),
-        (Key::Right, 0),
+    let command = Mods {
+        logo: true,
+        ..Mods::default()
+    };
+    for (key, project, mods) in [
+        (Key::Right, 1, shift),
+        (Key::Left, 0, shift),
+        (Key::Right, 1, command),
+        (Key::Left, 0, command),
+        (Key::Left, 1, command),
     ] {
-        // Whatever the single chat's message box does with focus on arrival.
         rt.update(|s, _| {
             let chat = s
                 .conversations
@@ -1157,7 +1161,7 @@ fn shift_arrows_switch_between_single_chat_tabs_both_ways() {
             s.conversations[chat].input.focus();
         });
         frames(&mut rt, 2);
-        press(&mut rt, key, shift);
-        assert_eq!(rt.state.project, project);
+        press(&mut rt, key, mods);
+        assert_eq!(rt.state.project, project, "{mods:?}");
     }
 }

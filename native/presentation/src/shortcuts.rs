@@ -11,8 +11,6 @@ const SHIFT: u8 = 8;
 
 // scope, key, exact modifiers, action, allow held-key repeats
 const BINDINGS: &[(&str, &str, u8, &str, bool)] = &[
-    ("window", "ArrowLeft", META, "previousRepository", true),
-    ("window", "ArrowRight", META, "nextRepository", true),
     ("graph", "ArrowUp", 0, "previousCommit", true),
     ("graph", "ArrowDown", 0, "nextCommit", true),
     ("graph", "ArrowUp", ALT, "previousBranchCommit", true),
@@ -42,12 +40,10 @@ pub fn action(input: &Value, scope: &str) -> Option<&'static str> {
     if flag(&input["blocked"]) || flag(&input["composing"]) {
         return None;
     }
-    // Command arrows are deliberately window-wide, including chat editors.
     // Local navigation must not steal cursor movement or modal interactions.
-    if scope != "window"
-        && ((scope == "graph" && flag(&input["button"]) && string(&input["key"]) == " ")
-            || flag(&input["overlay"])
-            || (flag(&input["editable"]) && !(scope == "chat" && flag(&input["emptyComposer"]))))
+    if (scope == "graph" && flag(&input["button"]) && string(&input["key"]) == " ")
+        || flag(&input["overlay"])
+        || (flag(&input["editable"]) && !(scope == "chat" && flag(&input["emptyComposer"])))
     {
         return None;
     }
@@ -71,10 +67,6 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn resolve(input: &Value) -> Option<&'static str> {
-        action(input, "window").or_else(|| action(input, string(&input["scope"])))
-    }
-
     #[test]
     fn every_binding_has_exact_modifiers_and_declared_repeat_policy() {
         for &(scope, key, modifiers, expected, repeat) in BINDINGS {
@@ -96,25 +88,20 @@ mod tests {
     }
 
     #[test]
-    fn window_shortcuts_ignore_focus_but_local_shortcuts_respect_editors_and_overlays() {
+    fn local_shortcuts_respect_editors_and_overlays() {
         for scope in ["graph", "sidebar", "diff", "chat"] {
             for guard in ["editable", "overlay"] {
-                let mut input = json!({"scope":scope,"key":"ArrowRight","meta":true});
+                let mut input = json!({"key":"ArrowRight"});
                 input[guard] = json!(true);
-                assert_eq!(resolve(&input), Some("nextRepository"));
-                input["meta"] = json!(false);
-                assert_eq!(resolve(&input), None);
+                assert_eq!(action(&input, scope), None);
             }
         }
         assert_eq!(
-            resolve(
-                &json!({"scope":"chat","key":"ArrowRight","editable":true,"emptyComposer":true})
+            action(
+                &json!({"key":"ArrowRight","editable":true,"emptyComposer":true}),
+                "chat"
             ),
             Some("enterSidebar")
-        );
-        assert_eq!(
-            resolve(&json!({"scope":"chat","key":"ArrowLeft","meta":true,"shift":true})),
-            None
         );
     }
 
