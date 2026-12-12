@@ -211,153 +211,198 @@ impl Workspace {
             "Accounts",
             "Each account signs in with its own folder. Click a project under an account to start that project's new chats on it; other projects use the New chats settings. Any chat can still switch from its provider menu.",
         );
-        for (index, account) in data["accounts"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .enumerate()
-        {
-            let kind = account["kind"].as_str().unwrap_or("claude").to_owned();
-            let id = account["id"].as_str().unwrap_or("").to_owned();
-            let signed_in = account["signedIn"] == true;
-            let details = [account["email"].as_str(), account["plan"].as_str()]
+        // One group per provider: its accounts, then an empty slot that
+        // connects another, so it reads as a list that can grow.
+        for (group, title) in [("claude", "Claude accounts"), ("codex", "Codex accounts")] {
+            let count = data["accounts"]
+                .as_array()
                 .into_iter()
                 .flatten()
-                .collect::<Vec<_>>()
-                .join(" · ");
-            let status = if account["signingIn"] == true {
-                "Finish signing in in your browser…".to_owned()
-            } else if let Some(error) = account["error"].as_str() {
-                error.to_owned()
-            } else if !signed_in {
-                "Not signed in".to_owned()
-            } else if details.is_empty() {
-                "Signed in".to_owned()
-            } else {
-                details
-            };
-            let mut name = row()
-                .items_center()
-                .gap(ui(6.))
-                .child(text(Ink::body(), account["name"].as_str().unwrap_or("")).shrink());
-            if id.is_empty() {
-                name = name.child(text(Ink::new(11.).hex(crate::colors::INK_FAINT), "Default"));
-            }
-            let mut line = row()
-                .items_center()
-                .gap(ui(12.))
-                .py(ui(11.))
-                .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
-                .border_layout()
-                .child(crate::ui::provider_mark(&kind, 16.))
-                .child(
-                    col()
-                        .grow(1.)
-                        .min_w(0.)
-                        .gap(ui(2.))
-                        .child(name)
-                        .child(text(
-                            Ink::new(11.).hex(if signed_in {
-                                crate::colors::INK_SECONDARY
-                            } else {
-                                crate::colors::INK_MUTED
-                            }),
-                            status,
-                        ))
-                        .child(text(
-                            Ink::new(11.).hex(crate::colors::INK_FAINT),
-                            tilde(account["folder"].as_str().unwrap_or("")),
-                        ))
-                        .child({
-                            // The open projects whose new chats start on this
-                            // account; clicking one moves it here or back.
-                            let account_id = account["id"].as_str().unwrap_or("").to_owned();
-                            let mut chips = row().flex_wrap().gap(ui(4.)).pt(ui(4.));
-                            if !account_id.is_empty() {
-                                for project in self.projects.iter().filter(|project| {
-                                    project
-                                        .id
-                                        .as_ref()
-                                        .is_some_and(|id| !self.closed_projects.contains(id))
-                                }) {
-                                    let project_id = project.id.clone().unwrap_or_default();
-                                    let on =
-                                        self.project_accounts.get(&project_id) == Some(&account_id);
-                                    let choice = (!on).then(|| account_id.clone());
-                                    chips = chips.child(
-                                        selected(
-                                            format!("account-{account_id}-project-{project_id}"),
-                                            &project.name,
-                                            on,
-                                        )
-                                        .on_press(
-                                            move |s: &mut Workspace| {
-                                                s.set_project_account(
-                                                    project_id.clone(),
-                                                    choice.clone(),
-                                                )
-                                            },
-                                        ),
-                                    );
-                                }
-                            }
-                            chips
-                        }),
-                );
-            let action = move |action: &'static str| {
-                let body = json!({"action": action, "kind": kind, "id": id});
-                move |s: &mut Workspace| {
-                    s.save_settings(Method::POST, "/api/agents/accounts".into(), body.clone())
+                .filter(|account| account["kind"] == group)
+                .count();
+            card = card.child(
+                row()
+                    .items_center()
+                    .gap(ui(6.))
+                    .pt(ui(14.))
+                    .pb(ui(4.))
+                    .child(text(
+                        Ink::new(12.)
+                            .weight(crate::ui::SEMIBOLD)
+                            .hex(crate::colors::INK_SECONDARY),
+                        title,
+                    ))
+                    .child(text(
+                        Ink::new(12.).hex(crate::colors::INK_FAINT),
+                        count.to_string(),
+                    )),
+            );
+            for (index, account) in data["accounts"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+                .filter(|(_, account)| account["kind"] == group)
+            {
+                let kind = account["kind"].as_str().unwrap_or("claude").to_owned();
+                let id = account["id"].as_str().unwrap_or("").to_owned();
+                let signed_in = account["signedIn"] == true;
+                let details = [account["email"].as_str(), account["plan"].as_str()]
+                    .into_iter()
+                    .flatten()
+                    .collect::<Vec<_>>()
+                    .join(" · ");
+                let status = if account["signingIn"] == true {
+                    "Finish signing in in your browser…".to_owned()
+                } else if let Some(error) = account["error"].as_str() {
+                    error.to_owned()
+                } else if !signed_in {
+                    "Not signed in".to_owned()
+                } else if details.is_empty() {
+                    "Signed in".to_owned()
+                } else {
+                    details
+                };
+                let mut name = row()
+                    .items_center()
+                    .gap(ui(6.))
+                    .child(text(Ink::body(), account["name"].as_str().unwrap_or("")).shrink());
+                if id.is_empty() {
+                    name = name.child(text(Ink::new(11.).hex(crate::colors::INK_FAINT), "Default"));
                 }
-            };
-            line = line.child(if signed_in {
-                button("Sign out")
-                    .key(format!("account-sign-out-{index}"))
-                    .on_press(action("logout"))
-            } else {
-                button("Sign in")
-                    .key(format!("account-sign-in-{index}"))
-                    .on_press(action("login"))
-            });
-            if account["id"].as_str().is_some_and(|id| !id.is_empty()) {
-                line = line.child(
-                    button("Remove")
-                        .key(format!("account-remove-{index}"))
-                        .on_press(action("remove")),
-                );
+                let mut line = row()
+                    .items_center()
+                    .gap(ui(12.))
+                    .py(ui(11.))
+                    .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
+                    .border_layout()
+                    .child(crate::ui::provider_mark(&kind, 16.))
+                    .child(
+                        col()
+                            .grow(1.)
+                            .min_w(0.)
+                            .gap(ui(2.))
+                            .child(name)
+                            .child(text(
+                                Ink::new(11.).hex(if signed_in {
+                                    crate::colors::INK_SECONDARY
+                                } else {
+                                    crate::colors::INK_MUTED
+                                }),
+                                status,
+                            ))
+                            .child(text(
+                                Ink::new(11.).hex(crate::colors::INK_FAINT),
+                                tilde(account["folder"].as_str().unwrap_or("")),
+                            ))
+                            .child({
+                                // The open projects whose new chats start on this
+                                // account; clicking one moves it here or back.
+                                let account_id = account["id"].as_str().unwrap_or("").to_owned();
+                                let mut chips = row().flex_wrap().gap(ui(4.)).pt(ui(4.));
+                                if !account_id.is_empty() {
+                                    for project in self.projects.iter().filter(|project| {
+                                        project
+                                            .id
+                                            .as_ref()
+                                            .is_some_and(|id| !self.closed_projects.contains(id))
+                                    }) {
+                                        let project_id = project.id.clone().unwrap_or_default();
+                                        let on = self.project_accounts.get(&project_id)
+                                            == Some(&account_id);
+                                        let choice = (!on).then(|| account_id.clone());
+                                        chips =
+                                            chips.child(
+                                                selected(
+                                                    format!(
+                                                        "account-{account_id}-project-{project_id}"
+                                                    ),
+                                                    &project.name,
+                                                    on,
+                                                )
+                                                .on_press(move |s: &mut Workspace| {
+                                                    s.set_project_account(
+                                                        project_id.clone(),
+                                                        choice.clone(),
+                                                    )
+                                                }),
+                                            );
+                                    }
+                                }
+                                chips
+                            }),
+                    );
+                let action = move |action: &'static str| {
+                    let body = json!({"action": action, "kind": kind, "id": id});
+                    move |s: &mut Workspace| {
+                        s.save_settings(Method::POST, "/api/agents/accounts".into(), body.clone())
+                    }
+                };
+                line = line.child(if signed_in {
+                    button("Sign out")
+                        .key(format!("account-sign-out-{index}"))
+                        .on_press(action("logout"))
+                } else {
+                    button("Sign in")
+                        .key(format!("account-sign-in-{index}"))
+                        .on_press(action("login"))
+                });
+                if account["id"].as_str().is_some_and(|id| !id.is_empty()) {
+                    line = line.child(
+                        button("Remove")
+                            .key(format!("account-remove-{index}"))
+                            .on_press(action("remove")),
+                    );
+                }
+                if state.busy {
+                    line = line.opacity(0.6);
+                }
+                card = card.child(line);
             }
-            if state.busy {
-                line = line.opacity(0.6);
-            }
-            card = card.child(line);
-        }
-        let mut connect = row()
-            .gap(ui(8.))
-            .py(ui(11.))
-            .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
-            .border_layout();
-        for (kind, label) in [
-            ("claude", "Connect a Claude account"),
-            ("codex", "Connect a Codex account"),
-        ] {
-            connect = connect.child(
-                button(label)
-                    .key(format!("connect-{kind}-account"))
-                    .child(icon(&icons::PLUS))
-                    .on_press(move |s: &mut Workspace| {
-                        s.save_settings(
-                            Method::POST,
-                            "/api/agents/accounts".into(),
-                            json!({"action": "connect", "kind": kind}),
-                        )
-                    }),
+            card = card.child(
+                crate::ui::swap_fill(
+                    crate::ui::plain_button("")
+                        .key(format!("connect-{group}-account"))
+                        .label(format!(
+                            "Add another {} account",
+                            if group == "codex" { "Codex" } else { "Claude" }
+                        ))
+                        .w_full()
+                        .h(ui(40.))
+                        .mt(ui(8.))
+                        .mb(ui(4.))
+                        .px(ui(12.))
+                        .gap(ui(8.))
+                        .radius(ui(8.))
+                        .border(1., rgba(crate::colors::FILL_STRONG))
+                        .border_dash(ui(4.), ui(3.)),
+                    &format!("connect-{group}-account"),
+                    None,
+                    rgba(crate::colors::FILL_HOVER),
+                )
+                .child(icon(&icons::PLUS))
+                .child(text(
+                    Ink::small().hex(crate::colors::INK_SECONDARY),
+                    format!(
+                        "Add another {} account",
+                        if group == "codex" { "Codex" } else { "Claude" }
+                    ),
+                ))
+                .on_press(move |s: &mut Workspace| {
+                    s.save_settings(
+                        Method::POST,
+                        "/api/agents/accounts".into(),
+                        json!({"action": "connect", "kind": group}),
+                    )
+                }),
             );
         }
-        card.child(connect).child(
+        card.child(
             text(
                 Ink::new(11.).hex(crate::colors::INK_MUTED),
-                "Opens the sign-in in your browser. The account takes the name of the email you sign in with.",
+                "Adding an account opens its sign-in in your browser, and the account takes the name of the email you sign in with.",
             )
+            .pt(ui(4.))
             .pb(ui(6.)),
         )
     }
