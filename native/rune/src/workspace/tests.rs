@@ -411,33 +411,43 @@ fn clicking_a_chat_pane_activates_its_message_box_but_text_stays_selectable() {
 }
 
 #[test]
-fn the_provider_menu_lists_accounts_and_choosing_one_sets_the_chats_account() {
+fn a_chats_account_follows_its_project_and_never_shows_in_the_menu() {
     let _serial = serial();
     let mut view = Workspace::empty();
+    view.projects[0].id = Some("aivre".into());
     view.accounts = vec![inferay_core::provider_config::ProviderAccount {
-        id: "claude-work".into(),
+        id: "claude-aivre".into(),
         kind: inferay_core::provider_config::WorkspaceAgentKind::Claude,
-        name: "Work".into(),
-        folder: "/tmp/claude-work".into(),
+        name: "raymond@aivre.example".into(),
+        folder: "/tmp/claude-aivre".into(),
     }];
+    view.project_accounts
+        .insert("aivre".into(), "claude-aivre".into());
     let mut rt = view_runtime(view, (1000., 700.));
     rt.frame(1. / 60.);
     click(&mut rt, "provider-0");
-    assert!(rt.find("composer-option-0-claude").is_some());
-    click(&mut rt, "composer-option-0-claude-work");
-    let config = &rt.state.conversations[0].config;
-    assert_eq!(config.agent_kind.as_str(), "claude");
-    assert_eq!(config.account, "claude-work");
-    assert_eq!(rt.state.account_name(config), Some("Work"));
-    // Another model keeps the account; another provider leaves it.
-    click(&mut rt, "model-0");
-    click(&mut rt, "composer-option-0-claude-opus-5-5");
-    assert_eq!(rt.state.conversations[0].config.account, "claude-work");
+    assert!(
+        rt.find("composer-option-0-claude-aivre").is_none(),
+        "accounts are not offered per chat"
+    );
+    click(&mut rt, "composer-option-0-claude");
+    assert_eq!(
+        rt.state.conversations[0].config.account, "claude-aivre",
+        "Claude in this project runs on its account"
+    );
+    assert!(
+        !rt.elements()
+            .into_iter()
+            .filter_map(|e| e.text)
+            .any(|text| text.contains("aivre.example")),
+        "the account is not shown on the chat"
+    );
     click(&mut rt, "provider-0");
     click(&mut rt, "composer-option-0-codex");
-    let config = &rt.state.conversations[0].config;
-    assert_eq!(config.agent_kind.as_str(), "codex");
-    assert_eq!(config.account, "");
+    assert_eq!(rt.state.conversations[0].config.account, "");
+    assert_eq!(rt.state.chat_account(0, "claude"), "claude-aivre");
+    rt.state.project_accounts.clear();
+    assert_eq!(rt.state.chat_account(0, "claude"), "");
 }
 
 #[test]

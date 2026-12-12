@@ -312,7 +312,12 @@ impl Workspace {
     }
 
     pub(crate) fn send_chat(&mut self, index: usize, stop: bool, tx: &mut Tx) {
+        // Every message runs on the account its project assigns, so moving a
+        // project to another account carries its chats along.
+        let chat = &self.conversations[index];
+        let account = self.chat_account(chat.project, chat.config.agent_kind.as_str());
         let chat = &mut self.conversations[index];
+        chat.config.account = account;
         if chat.sending {
             return;
         }

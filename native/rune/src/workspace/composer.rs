@@ -256,15 +256,7 @@ impl Workspace {
                         }),
                     ),
             )
-            .child(self.composer_options(
-                index,
-                match self.account_name(&chat.config) {
-                    Some(account) => format!("{} · {account}", definition.label),
-                    None => definition.label,
-                },
-                model,
-                reasoning,
-            ));
+            .child(self.composer_options(index, definition.label, model, reasoning));
         composer = composer.child(shell);
         if chat.completion.menu["show"] == true && chat.input.is_focused() {
             composer = composer.child(self.completion_popup(index));
@@ -567,24 +559,6 @@ impl Workspace {
         }
     }
 
-    /// The name of a chat's account, when it isn't the provider's default.
-    pub(crate) fn account_name(
-        &self,
-        config: &inferay_core::provider_config::ProviderSettings,
-    ) -> Option<&str> {
-        self.accounts
-            .iter()
-            .find(|account| account.id == config.account)
-            // A connected account has no name until it signs in.
-            .map(|account| {
-                if account.name.is_empty() {
-                    "New account"
-                } else {
-                    account.name.as_str()
-                }
-            })
-    }
-
     pub(crate) fn popup(&self, index: usize, name: &'static str) -> El {
         let config = &self.conversations[index].config;
         let catalog =
@@ -597,34 +571,19 @@ impl Workspace {
         };
         // Each choice: its key, label, whether it is current, and the settings it sets.
         let options: Vec<(String, String, bool, serde_json::Value)> = match name {
-            "provider" => {
-                let mut options = Vec::new();
-                for (kind, label) in [("codex", "Codex"), ("claude", "Claude"), ("afk", "AFK")] {
-                    let current = config.agent_kind.as_str() == kind;
-                    options.push((
+            // The account follows the chat's project, so only providers show.
+            "provider" => [("codex", "Codex"), ("claude", "Claude"), ("afk", "AFK")]
+                .into_iter()
+                .map(|(kind, label)| {
+                    let account = self.chat_account(self.conversations[index].project, kind);
+                    (
                         kind.to_owned(),
                         label.to_owned(),
-                        current && config.account.is_empty(),
-                        serde_json::json!({"agentKind": kind, "account": ""}),
-                    ));
-                    for account in self.accounts.iter().filter(|a| a.kind.as_str() == kind) {
-                        options.push((
-                            account.id.clone(),
-                            format!(
-                                "{label} · {}",
-                                if account.name.is_empty() {
-                                    "New account"
-                                } else {
-                                    &account.name
-                                }
-                            ),
-                            current && config.account == account.id,
-                            serde_json::json!({"agentKind": kind, "account": account.id}),
-                        ));
-                    }
-                }
-                options
-            }
+                        config.agent_kind.as_str() == kind,
+                        serde_json::json!({"agentKind": kind, "account": account}),
+                    )
+                })
+                .collect(),
             "model" => definition
                 .models
                 .into_iter()

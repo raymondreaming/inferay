@@ -209,7 +209,7 @@ impl Workspace {
         };
         let mut card = section(
             "Accounts",
-            "Each account signs in with its own folder. Click a project under an account to start that project's new chats on it; other projects use the New chats settings. Any chat can still switch from its provider menu.",
+            "Each account signs in with its own folder. Every chat in a project runs on the account the project is lit under; click a project under another account to move it there.",
         );
         // One group per provider: its accounts, then an empty slot that
         // connects another, so it reads as a list that can grow.

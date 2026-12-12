@@ -1084,6 +1084,24 @@ impl Workspace {
         }
     }
 
+    /// The account a chat of `kind` in `project` runs on: the project's own
+    /// account when it is of that provider, otherwise the default account
+    /// chosen for new chats of that provider. It is never picked per chat.
+    pub(crate) fn chat_account(&self, project: usize, kind: &str) -> String {
+        self.projects[project]
+            .id
+            .as_ref()
+            .and_then(|id| self.project_accounts.get(id))
+            .and_then(|id| self.accounts.iter().find(|account| &account.id == id))
+            .filter(|account| account.kind.as_str() == kind)
+            .map(|account| account.id.clone())
+            .or_else(|| {
+                (self.default_config.agent_kind.as_str() == kind)
+                    .then(|| self.default_config.account.clone())
+            })
+            .unwrap_or_default()
+    }
+
     pub(crate) fn add_chat(&mut self) {
         self.conversations.push(Conversation::new(
             self.project,
