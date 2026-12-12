@@ -2167,7 +2167,7 @@ dependencies = [
 
 [[package]]
 name = "inferay-rune"
-version = "0.1.130"
+version = "0.1.131"
 dependencies = [
  "anyhow",
  "block2 0.6.2",
