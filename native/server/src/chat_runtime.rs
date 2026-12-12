@@ -22,7 +22,7 @@ use uuid::Uuid;
 use crate::{
     agent_command::AgentCommandResolver,
     agent_context_store::AgentContextStore,
-    agent_runner::{AgentProcessHandle, LiveClaude, RuntimePidTracker},
+    agent_runner::{AgentProcessHandle, IdleEvent, LiveClaude, RuntimePidTracker},
     chat_persistence::{ChatPersistence, QueuedExecution, QueuedMessageInfo},
     checkpoint::CheckpointService,
     encode_chat_event,
@@ -702,9 +702,19 @@ impl ChatRuntime {
         let runtime = self.clone();
         let session = session.clone();
         let watcher = tokio::spawn(async move {
-            let asked = tokio::select! {
-                asked = &mut reclaimed => Some(asked.is_ok()),
-                alive = live.next_turn() => (!alive).then_some(false),
+            let asked = loop {
+                let event = tokio::select! {
+                    asked = &mut reclaimed => break Some(asked.is_ok()),
+                    event = live.next_idle_event() => event,
+                };
+                match event {
+                    IdleEvent::Turn => break None,
+                    IdleEvent::Background(tasks) => runtime.set_background(&session, tasks).await,
+                    IdleEvent::Ended => {
+                        runtime.set_background(&session, Vec::new()).await;
+                        break Some(false);
+                    }
+                }
             };
             if let Some(keep) = asked {
                 return keep.then_some(live);
@@ -733,6 +743,23 @@ impl ChatRuntime {
             None
         });
         IdleClaude { reclaim, watcher }
+    }
+
+    /// Publish the agent's running background tasks with the chat's status.
+    async fn set_background(
+        &self,
+        session: &Arc<Mutex<ChatSession>>,
+        tasks: Vec<inferay_core::chat_status::BackgroundTask>,
+    ) {
+        let message = {
+            let mut state = session.lock().await;
+            if state.run_status.background == tasks {
+                return;
+            }
+            state.run_status.background = tasks;
+            json!({"type":"chat:status","paneId":state.pane_id,"runStatus":state.run_status})
+        };
+        self.emit(session, message).await;
     }
 
     /// Claude started a turn on its own: a background task finished, a
@@ -790,6 +817,7 @@ impl ChatRuntime {
             state.goal = None;
             // Stop ends a kept Claude process and the tasks it runs.
             state.claude = None;
+            state.run_status.background.clear();
             // Borrowed, not taken: the run clears it when it actually ends, so
             // a second stop still reaches a turn the first one failed to end.
             (state.agent_kind.clone(), state.current_handle.clone())
@@ -1606,11 +1634,12 @@ impl ChatRuntime {
             state.turn_failed |= executed.trim().is_empty();
             // Automation chats are created per run, so keeping their process
             // would leave one running for every run.
-            if let Some(live) = live
-                && !state.cancelled
-                && state.automation.is_none()
-            {
-                state.claude = Some(self.keep_claude(session, live));
+            match live {
+                Some(live) if !state.cancelled && state.automation.is_none() => {
+                    state.claude = Some(self.keep_claude(session, live));
+                }
+                // The process and the tasks it ran have ended.
+                _ => state.run_status.background.clear(),
             }
         }
         diagnostics["providerTiming"] = measured_handle.diagnostics();
@@ -1656,6 +1685,7 @@ impl ChatRuntime {
                 self.emit_live_file_diffs(session, checkpoint_id, &paths)
                     .await;
             }
+            ProtocolEmission::BackgroundTasks(tasks) => self.set_background(session, tasks).await,
             ProtocolEmission::Status { status, is_loading } => {
                 let pane_id = session.lock().await.pane_id.clone();
                 self.emit(session, status_message(&pane_id, &status, is_loading))

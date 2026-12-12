@@ -31,6 +31,7 @@ pub enum ProtocolEmission {
     UserInputAcknowledged { text: String },
     FileChange(Vec<PathBuf>),
     Status { status: String, is_loading: bool },
+    BackgroundTasks(Vec<crate::chat_status::BackgroundTask>),
     System(String),
     Session(String),
     Title(String),
@@ -73,6 +74,12 @@ impl ClaudeProtocolState {
             context
                 .emissions
                 .push(ProtocolEmission::Session(session_id.into()));
+        }
+        if let Some(tasks) = crate::chat_status::BackgroundTask::from_claude_event(event) {
+            context
+                .emissions
+                .push(ProtocolEmission::BackgroundTasks(tasks));
+            return;
         }
         let data = event
             .get("event")

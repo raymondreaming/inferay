@@ -3719,7 +3719,7 @@ while True:
         emit({'type':'user','isReplay':True,'message':{'role':'user','content':prompt}})
         if prompt == 'Watch it':
             watching = True
-            emit({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'watch'}]})
+            emit({'type':'system','subtype':'background_tasks_changed','tasks':[{'task_id':'watch','task_type':'local_agent','description':'Watch the build','start_time':1}]})
             result('Watching')
         elif prompt == 'Quick job':
             # The task finished during the reply, so Claude answers it at once.
@@ -3782,6 +3782,29 @@ async fn wait_until(what: &str, mut condition: impl AsyncFnMut() -> bool) {
 async fn claude_stays_up_between_turns_and_reports_its_background_work_as_a_turn() {
     let profile = tempfile::tempdir().unwrap();
     let (chat, cwd, message) = live_claude_chat(profile.path(), "live-claude").await;
+    // A client sees the work Claude keeps running after its reply.
+    let (sender, mut receiver) = tokio::sync::broadcast::channel(4096);
+    chat.reconnect(crate::chat_runtime::ReconnectInput {
+        limit: None,
+        pane_id: "live-claude",
+        client_id: 1,
+        sender,
+        provider: Some("claude"),
+        provider_session_id: None,
+        cwd: Some(cwd.clone()),
+        cursor: None,
+    })
+    .await;
+    let mut background = Value::Null;
+    let mut seen_background = move || {
+        while let Ok(frame) = receiver.try_recv() {
+            let event: Value = serde_json::from_str(frame.as_str()).unwrap();
+            if event["runStatus"].is_object() {
+                background = event["runStatus"]["background"].clone();
+            }
+        }
+        background.clone()
+    };
     let persistence = crate::chat_persistence::ChatPersistence::new(profile.path().into());
     let transcript = async || {
         persistence
@@ -3799,6 +3822,11 @@ async fn claude_stays_up_between_turns_and_reports_its_background_work_as_a_turn
     .await
     .expect("the turn ends at Claude's reply, not when its background task does");
     assert!(process_alive(&cwd), "Claude stays up after its reply");
+    assert_eq!(
+        seen_background(),
+        json!([{"description":"Watch the build","kind":"local_agent","startTime":1}]),
+        "the finished reply still shows the task it left running"
+    );
 
     std::fs::write(cwd.join("finish"), "").unwrap();
     wait_until("Claude's own turn reaches the transcript", async || {
@@ -3821,6 +3849,7 @@ async fn claude_stays_up_between_turns_and_reports_its_background_work_as_a_turn
             .position(|(_, text)| text == content)
             .unwrap_or_else(|| panic!("{content} missing from {transcript:#?}"))
     };
+    assert_eq!(seen_background(), Value::Null, "the finished task is gone");
     assert!(position("Watching") < position("The watch finished"));
     assert!(position("The watch finished") < position("Next"));
     assert!(position("Next") < position("answered Next"));

@@ -1,6 +1,7 @@
 //! Shared turn activity transitions. Callers supply the clock; no renderer or
 //! runtime owns a second interpretation of pending sends and acknowledged work.
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -8,6 +9,38 @@ pub struct ChatRunStatus {
     pub is_loading: bool,
     pub status: String,
     pub start_time: Option<u64>,
+    /// Work the agent keeps running after its reply ends: subagents, shells
+    /// and monitors. A chat is still working while any remain.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub background: Vec<BackgroundTask>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BackgroundTask {
+    pub description: String,
+    /// Claude's task type: `local_agent` for a subagent, `local_bash` for a shell.
+    pub kind: String,
+    pub start_time: Option<u64>,
+}
+
+impl BackgroundTask {
+    /// Claude's complete list of running background tasks, which it sends as
+    /// `background_tasks_changed` each time one starts or finishes.
+    pub fn from_claude_event(event: &Value) -> Option<Vec<Self>> {
+        (event["type"] == "system" && event["subtype"] == "background_tasks_changed").then(|| {
+            event["tasks"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|task| Self {
+                    description: task["description"].as_str().unwrap_or_default().into(),
+                    kind: task["task_type"].as_str().unwrap_or_default().into(),
+                    start_time: task["start_time"].as_u64(),
+                })
+                .collect()
+        })
+    }
 }
 
 impl Default for ChatRunStatus {
@@ -16,11 +49,17 @@ impl Default for ChatRunStatus {
             is_loading: false,
             status: "idle".into(),
             start_time: None,
+            background: Vec::new(),
         }
     }
 }
 
 impl ChatRunStatus {
+    /// Replying now, or still running background work after its reply.
+    pub fn is_working(&self) -> bool {
+        self.is_loading || !self.background.is_empty()
+    }
+
     pub fn begin(&mut self, now: u64) -> bool {
         if self.is_loading {
             return false;
@@ -69,6 +108,37 @@ impl ChatRunStatus {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn claude_background_tasks_read_from_its_full_list_and_keep_the_chat_working() {
+        // As Claude 2.1 sends it when a background agent starts.
+        let event = json!({"type":"system","subtype":"background_tasks_changed","tasks":[
+            {"task_id":"a8d1","run_id":"r","task_type":"local_agent","subagent_type":"general-purpose",
+             "description":"Count to three","start_time":1797049664724u64,"accepts_messages":true}]});
+        let tasks = BackgroundTask::from_claude_event(&event).unwrap();
+        assert_eq!(
+            tasks,
+            [BackgroundTask {
+                description: "Count to three".into(),
+                kind: "local_agent".into(),
+                start_time: Some(1797049664724),
+            }]
+        );
+        let status = ChatRunStatus {
+            background: tasks,
+            ..Default::default()
+        };
+        assert!(!status.is_loading && status.is_working());
+        let done = json!({"type":"system","subtype":"background_tasks_changed","tasks":[]});
+        assert_eq!(BackgroundTask::from_claude_event(&done), Some(vec![]));
+        let other = json!({"type":"system","subtype":"task_started","task_id":"a8d1"});
+        assert_eq!(BackgroundTask::from_claude_event(&other), None);
+        // Older status payloads without the field still read.
+        let saved: ChatRunStatus =
+            serde_json::from_value(json!({"isLoading":false,"status":"idle","startTime":null}))
+                .unwrap();
+        assert!(saved.background.is_empty());
+    }
 
     #[test]
     fn pending_send_survives_idle_reconnect_and_keeps_its_start_on_acknowledgement() {

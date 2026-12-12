@@ -71,7 +71,7 @@ impl Workspace {
     pub(crate) fn any_chat_running(&self) -> bool {
         self.conversations
             .iter()
-            .any(|chat| !chat.closed && chat.project == self.project && chat.run.is_loading)
+            .any(|chat| !chat.closed && chat.project == self.project && chat.run.is_working())
     }
 
     pub(crate) fn composer(&self, index: usize) -> El {
@@ -111,25 +111,59 @@ impl Workspace {
                 ),
             );
         }
-        if chat.run.is_loading {
-            let mut slot = row().h(ui(16.)).items_center();
-            if let Some(start) = chat.run.start_time {
+        if chat.run.is_working() {
+            let muted = Ink::new(10.).hex(crate::colors::INK_MUTED);
+            let mut activity = row()
+                .key(format!("activity-time-{index}"))
+                .items_center()
+                .gap(ui(6.))
+                .min_w(0.)
+                .child(activity_matrix());
+            let mut label = Vec::new();
+            if chat.run.is_loading
+                && let Some(start) = chat.run.start_time
+            {
                 let time = elapsed(start);
-                slot = slot.child(
-                    row()
-                        .key(format!("activity-time-{index}"))
-                        .label(format!("Agent active, {time} elapsed"))
-                        .items_center()
-                        .gap(ui(6.))
-                        .child(activity_matrix())
-                        .child(
-                            Ink::new(10.)
-                                .mono()
-                                .hex(crate::colors::INK_MUTED)
-                                .line_text(time),
-                        ),
+                label.push(format!("Agent active, {time} elapsed"));
+                activity = activity.child(muted.mono().line_text(time));
+            }
+            // Work the agent left running after its reply, which would
+            // otherwise look finished.
+            let background = &chat.run.background;
+            if !background.is_empty() {
+                let agents = background.iter().all(|task| task.kind == "local_agent");
+                let noun = match (agents, background.len()) {
+                    (true, 1) => "agent",
+                    (true, _) => "agents",
+                    (false, 1) => "background task",
+                    (false, _) => "background tasks",
+                };
+                let mut text = format!("{} {noun} running", background.len());
+                if let [task] = background.as_slice() {
+                    text.push_str(&format!(" · {}", task.description));
+                    if let Some(start) = task.start_time {
+                        text.push_str(&format!(" · {}", elapsed(start)));
+                    }
+                } else {
+                    let names: Vec<_> = background
+                        .iter()
+                        .map(|task| task.description.as_str())
+                        .collect();
+                    text.push_str(&format!(" · {}", names.join(", ")));
+                }
+                label.push(text.clone());
+                activity = activity.child(
+                    muted
+                        .line_text(text)
+                        .key(format!("background-tasks-{index}"))
+                        .min_w(0.),
                 );
             }
+            let slot = row()
+                .h(ui(16.))
+                .items_center()
+                .min_w(0.)
+                .child(activity.label(label.join(", ")));
             composer = composer.child(
                 row()
                     .key("chat-activity")

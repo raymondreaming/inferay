@@ -530,3 +530,35 @@ fn a_projects_new_chats_start_on_the_account_chosen_for_it() {
     rt.update(|s, _| s.add_chat());
     assert_eq!(rt.state.conversations.last().unwrap().config.account, "");
 }
+
+#[test]
+fn background_agents_keep_a_finished_chat_looking_busy() {
+    let _serial = serial();
+    let mut view = Workspace::empty();
+    view.conversations[0].run.background = ["Media lifecycle", "Batch 4"]
+        .map(|description| inferay_core::chat_status::BackgroundTask {
+            description: description.into(),
+            kind: "local_agent".into(),
+            start_time: None,
+        })
+        .into();
+    let mut rt = view_runtime(view, (1200., 800.));
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(!rt.state.conversations[0].run.is_loading);
+    let texts: Vec<String> = rt.elements().into_iter().filter_map(|e| e.text).collect();
+    assert!(
+        texts
+            .iter()
+            .any(|text| text == "2 agents running · Media lifecycle, Batch 4"),
+        "{texts:?}"
+    );
+    assert!(rt.find("project-beam-0").is_some(), "the tab glows");
+    rt.update(|s, _| s.conversations[0].run.background.clear());
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    assert!(rt.find("background-tasks-0").is_none());
+    assert!(rt.find("project-beam-0").is_none());
+}

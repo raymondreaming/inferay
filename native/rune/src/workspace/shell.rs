@@ -254,7 +254,7 @@ impl Workspace {
             if self
                 .conversations
                 .iter()
-                .any(|chat| !chat.closed && chat.project == i && chat.run.is_loading)
+                .any(|chat| !chat.closed && chat.project == i && chat.run.is_working())
             {
                 tab = tab.child(
                     crate::ui::border_beam(&format!("project-{i}"), ui(7.))
@@ -741,6 +741,8 @@ impl Workspace {
                             // What the chat runs on, or that it is working now.
                             let mut detail = if chat.run.is_loading {
                                 "Working".to_owned()
+                            } else if !chat.run.background.is_empty() {
+                                format!("{} running in background", chat.run.background.len())
                             } else {
                                 inferay_core::provider_config::model_label(
                                     chat.config.agent_kind.as_str(),
@@ -751,7 +753,7 @@ impl Workspace {
                                 detail.push_str(&format!(" · {} queued", chat.queue.len()));
                             }
                             Ink::new(10.)
-                                .hex(if chat.run.is_loading {
+                                .hex(if chat.run.is_working() {
                                     (crate::colors::ACCENT << 8) | 0xff
                                 } else {
                                     crate::colors::INK_MUTED

@@ -68,6 +68,10 @@ impl ProtocolSender {
                 paths.iter().map(|path| path.as_os_str().len()).sum()
             }
             ProtocolEmission::Status { status, .. } => status.capacity(),
+            ProtocolEmission::BackgroundTasks(tasks) => tasks
+                .iter()
+                .map(|task| task.description.capacity() + task.kind.capacity())
+                .sum(),
             ProtocolEmission::UserInputAcknowledged { text } => text.capacity(),
             ProtocolEmission::System(s)
             | ProtocolEmission::Session(s)
@@ -508,6 +512,12 @@ fn claude_config_dir(run: &ProviderRun) -> Option<OsString> {
     run.env.get(OsStr::new("CLAUDE_CONFIG_DIR")).cloned()
 }
 
+pub(crate) enum IdleEvent {
+    Turn,
+    Background(Vec<inferay_core::chat_status::BackgroundTask>),
+    Ended,
+}
+
 /// A Claude process kept between turns, as Claude Code keeps its terminal
 /// session: stdin stays open, so background tasks, monitors and wakeups can
 /// start turns of their own. Dropping it ends the process and its tasks.
@@ -635,24 +645,28 @@ impl LiveClaude {
         format!("<inferay-turn-context>\n{fresh}\n</inferay-turn-context>\n\n{prompt}")
     }
 
-    /// Wait while idle until Claude starts a turn on its own. Notices about
-    /// its tasks come first and carry nothing for the chat. False once the
-    /// process has ended.
-    pub(crate) async fn next_turn(&mut self) -> bool {
+    /// Wait while idle for Claude to start a turn on its own, change its
+    /// background tasks, or end.
+    pub(crate) async fn next_idle_event(&mut self) -> IdleEvent {
         loop {
             let Ok(Some(line)) = self.stdout.next().await else {
-                return false;
+                return IdleEvent::Ended;
             };
             let Some(event) = parse_ndjson(&line) else {
                 continue;
             };
+            if let Some(tasks) =
+                inferay_core::chat_status::BackgroundTask::from_claude_event(&event)
+            {
+                return IdleEvent::Background(tasks);
+            }
             if matches!(
                 event["type"].as_str(),
                 Some("assistant" | "stream_event" | "user" | "result")
             ) || event["subtype"] == "init"
             {
                 self.opening = Some(event);
-                return true;
+                return IdleEvent::Turn;
             }
         }
     }
