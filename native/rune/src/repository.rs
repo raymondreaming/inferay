@@ -46,7 +46,6 @@ pub struct RepositoryView {
     pub repositories: Vec<(String, String)>,
     pub has_closed_repositories: bool,
     pub expanded: bool,
-    pub single_chat_column: bool,
     pub membership_error: Option<String>,
     diff_images: [Option<Result<Pixels, String>>; 2],
     image_task: Option<Task>,
@@ -140,7 +139,6 @@ impl RepositoryView {
             repositories: vec![],
             has_closed_repositories: false,
             expanded: false,
-            single_chat_column: false,
             membership_error: None,
             diff_images: Default::default(),
             image_task: None,
@@ -260,8 +258,10 @@ impl RepositoryView {
             .map_or(584., |width| (width - 1.).max(0.) / crate::zoom::factor())
     }
 
+    /// Changes move beside the graph once both fit: the panel at its usual
+    /// width and the 300pt graph `changes_panel_width` keeps.
     fn changes_on_right(&self) -> bool {
-        (self.expanded || self.single_chat_column) && self.available_width() >= 900.
+        self.available_width() >= 640.
     }
 
     fn changes_panel_width(&self) -> f32 {

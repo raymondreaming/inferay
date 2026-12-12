@@ -72,20 +72,19 @@ fn graph_resize_clamps_horizontal_offset_before_rendering_header() {
     run_until(&mut rt, |s| {
         !s.repository_views.values().next().unwrap().loading
     });
-    for (width, expanded, single_chat_column) in [
-        (600., false, false),
-        (800., false, false),
-        (899., false, true),
-        (901., false, true),
-        (600., true, false),
-        (901., true, false),
-        (1800., true, false),
-        (700., false, false),
-        (2000., true, false),
+    for (width, expanded) in [
+        (600., false),
+        (639., false),
+        (642., false),
+        (800., false),
+        (600., true),
+        (901., true),
+        (1800., true),
+        (700., false),
+        (2000., true),
     ] {
         update(&mut rt, |s, tx| {
             s.expanded = expanded;
-            s.single_chat_column = single_chat_column;
             s.changes = true;
             tx.scroll_to_x("graph-scroll-x", 1000.);
         });
@@ -93,7 +92,7 @@ fn graph_resize_clamps_horizontal_offset_before_rendering_header() {
         frames(&mut rt, 4);
         let unstaged = rect(&rt, "unstaged-files").unwrap();
         let staged = rect(&rt, "staged-files").unwrap();
-        let on_right = (expanded || single_chat_column) && width >= 900.;
+        let on_right = width - 1. >= 640.;
         let panel = rect(&rt, "git-changes-panel").unwrap();
         let graph = rect(&rt, "graph-header").unwrap();
         let table = rect(&rt, "history-table").unwrap();

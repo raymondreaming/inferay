@@ -49,28 +49,6 @@ fn workspace_tabs_close_and_reopen_without_deleting_chats() {
 }
 
 #[test]
-fn repository_side_panel_follows_chat_grid_columns() {
-    let _serial = serial();
-    let directory = tempfile::tempdir().unwrap();
-    let mut view = Workspace::empty();
-    view.repository = true;
-    view.repository_width = 800.;
-    view.open_repository(directory.path().to_string_lossy().into_owned());
-    let mut rt = view_runtime(view, (2000., 800.));
-    for (width, single_column) in [(2000., false), (1500., true), (2000., false)] {
-        rt.set_viewport((width, 800.), 1.);
-        for _ in 0..3 {
-            rt.frame(1. / 60.);
-        }
-        let path = rt.state.repository_view.clone().unwrap();
-        assert_eq!(
-            rt.state.repository_views[&path].single_chat_column, single_column,
-            "width {width}"
-        );
-    }
-}
-
-#[test]
 fn provider_question_fields_keep_separate_answers_and_stale_request_errors() {
     let _serial = serial();
     let profile = tempfile::tempdir().unwrap();

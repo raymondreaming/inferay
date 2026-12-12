@@ -69,10 +69,6 @@ impl Workspace {
                 let width = rect[2] / crate::zoom::factor();
                 if (s.chat_width - width).abs() > 1. {
                     s.chat_width = width;
-                    let single_column = s.visible_columns().as_u64() == Some(1);
-                    if let Some(repository) = s.current_repository_mut() {
-                        repository.single_chat_column = single_column;
-                    }
                 }
             })
             .child(
