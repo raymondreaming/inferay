@@ -150,3 +150,48 @@ fn back_leaves_settings_however_many_pages_were_visited() {
     rt.frame(1. / 60.);
     assert!(!rt.state.settings, "one press of Back leaves settings");
 }
+
+#[test]
+fn clicking_a_project_under_an_account_starts_its_chats_there() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut view = workspace(profile.path());
+    view.projects[0].id = Some("aivre".into());
+    view.projects[0].name = "Aivre".into();
+    view.accounts = vec![inferay_core::provider_config::ProviderAccount {
+        id: "claude-aivre".into(),
+        kind: inferay_core::provider_config::WorkspaceAgentKind::Claude,
+        name: "Aivre".into(),
+        folder: "/tmp/claude-aivre".into(),
+    }];
+    view.settings = true;
+    view.settings_state.page = "agents";
+    view.settings_state.data.insert(
+        "accounts",
+        json!({"accounts":[
+            {"id":"","kind":"claude","name":"Claude","folder":"~/.claude","signedIn":true,"email":"me@example.com"},
+            {"id":"claude-aivre","kind":"claude","name":"Aivre","folder":"/tmp/claude-aivre","signedIn":false}
+        ]}),
+    );
+    let mut rt = runtime(view, (1200., 1600.));
+    rt.frame(1. / 60.);
+    let chip = "account-claude-aivre-project-aivre";
+    let (x, y) = rt
+        .find(chip)
+        .expect("the Aivre account lists the Aivre project");
+    rt.pointer_move(x, y);
+    rt.frame(1. / 60.);
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert_eq!(
+        rt.state.project_accounts.get("aivre").map(String::as_str),
+        Some("claude-aivre")
+    );
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    assert!(
+        !rt.state.project_accounts.contains_key("aivre"),
+        "clicking again unassigns it"
+    );
+}

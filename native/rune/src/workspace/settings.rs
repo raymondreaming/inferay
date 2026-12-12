@@ -100,7 +100,6 @@ pub(crate) struct State {
     /// The project whose account menu is open.
     project_menu: Option<String>,
     /// The provider an added account signs in to.
-    account_kind: &'static str,
     skill: Option<String>,
     delete_skill: bool,
     database: String,
@@ -127,8 +126,6 @@ impl State {
             ("skill-prompt", "Instructions"),
             ("repo-search", "Find a repository…"),
             ("db-filter", "Filter records"),
-            ("account-name", "Name, like Work"),
-            ("account-folder", "Folder"),
         ]
         .into_iter()
         .map(|(key, placeholder)| (key, TextInput::field(placeholder)))
@@ -147,7 +144,6 @@ impl State {
             mutation: None,
             menu: None,
             project_menu: None,
-            account_kind: "claude",
             skill: None,
             delete_skill: false,
             database: "projects".into(),
@@ -438,10 +434,6 @@ impl Workspace {
                             s.default_config = inferay_core::provider_config::resolve(
                                 &json!({"defaults": value, "accounts": s.accounts}),
                             );
-                        }
-                        if submitted["action"] == "add" {
-                            s.settings_state.set_text("account-name", "");
-                            s.settings_state.set_text("account-folder", "");
                         }
                         if saved_skill {
                             if deleted_skill {

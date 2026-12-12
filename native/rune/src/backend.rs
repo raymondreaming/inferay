@@ -414,12 +414,18 @@ mod account_tests {
                 origin,
                 auth,
             };
-            let add = json!({"action":"add","kind":"claude","name":"Work","folder":folder});
+            // Connecting would start a real sign-in, so the account is saved as
+            // a finished connection leaves it.
+            let account =
+                json!([{"id":"claude-work","kind":"claude","name":"Work","folder":folder}]);
             backend
-                .request(Method::POST, "/api/agents/accounts", Some(add))
+                .request(
+                    Method::POST,
+                    "/api/client-storage",
+                    Some(json!({"entries":{"inferay-provider-accounts": account.to_string()}})),
+                )
                 .await
                 .unwrap();
-            assert!(folder.is_dir(), "adding an account creates its folder");
             let defaults = json!({"agentKind":"claude","account":"claude-work"});
             backend
                 .request(Method::POST, "/api/native/provider-config", Some(defaults))

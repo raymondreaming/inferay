@@ -575,7 +575,14 @@ impl Workspace {
         self.accounts
             .iter()
             .find(|account| account.id == config.account)
-            .map(|account| account.name.as_str())
+            // A connected account has no name until it signs in.
+            .map(|account| {
+                if account.name.is_empty() {
+                    "New account"
+                } else {
+                    account.name.as_str()
+                }
+            })
     }
 
     pub(crate) fn popup(&self, index: usize, name: &'static str) -> El {
@@ -603,7 +610,14 @@ impl Workspace {
                     for account in self.accounts.iter().filter(|a| a.kind.as_str() == kind) {
                         options.push((
                             account.id.clone(),
-                            format!("{label} · {}", account.name),
+                            format!(
+                                "{label} · {}",
+                                if account.name.is_empty() {
+                                    "New account"
+                                } else {
+                                    &account.name
+                                }
+                            ),
                             current && config.account == account.id,
                             serde_json::json!({"agentKind": kind, "account": account.id}),
                         ));

@@ -44,9 +44,7 @@ impl Workspace {
                 "about" => self.about_settings(data),
                 "appearance" => self.appearance_settings(),
                 "agents" => self.agent_settings(data),
-                "accounts" => col()
-                    .child(self.account_settings(data))
-                    .child(self.project_account_settings()),
+                "accounts" => self.account_settings(data),
                 "workspace" => self.folder_settings(data),
                 "mcp" => self.mcp_settings(data),
                 "github" => self.github_settings(data),
@@ -211,7 +209,7 @@ impl Workspace {
         };
         let mut card = section(
             "Accounts",
-            "Each account signs in with its own folder. Chats pick one from the provider menu.",
+            "Each account signs in with its own folder. Click a project under an account to start that project's new chats on it; other projects use the New chats settings. Any chat can still switch from its provider menu.",
         );
         for (index, account) in data["accounts"]
             .as_array()
@@ -271,26 +269,39 @@ impl Workspace {
                             tilde(account["folder"].as_str().unwrap_or("")),
                         ))
                         .child({
-                            // Which projects start their chats on this account.
-                            let used: Vec<&str> = self
-                                .projects
-                                .iter()
-                                .filter(|project| {
-                                    project.id.as_ref().is_some_and(|project| {
-                                        self.project_accounts.get(project).map(String::as_str)
-                                            == account["id"].as_str().filter(|id| !id.is_empty())
-                                    })
-                                })
-                                .map(|project| project.name.as_str())
-                                .collect();
-                            if used.is_empty() {
-                                col()
-                            } else {
-                                text(
-                                    Ink::new(11.).hex((crate::colors::ACCENT << 8) | 0xff),
-                                    format!("Used by {}", used.join(", ")),
-                                )
+                            // The open projects whose new chats start on this
+                            // account; clicking one moves it here or back.
+                            let account_id = account["id"].as_str().unwrap_or("").to_owned();
+                            let mut chips = row().flex_wrap().gap(ui(4.)).pt(ui(4.));
+                            if !account_id.is_empty() {
+                                for project in self.projects.iter().filter(|project| {
+                                    project
+                                        .id
+                                        .as_ref()
+                                        .is_some_and(|id| !self.closed_projects.contains(id))
+                                }) {
+                                    let project_id = project.id.clone().unwrap_or_default();
+                                    let on =
+                                        self.project_accounts.get(&project_id) == Some(&account_id);
+                                    let choice = (!on).then(|| account_id.clone());
+                                    chips = chips.child(
+                                        selected(
+                                            format!("account-{account_id}-project-{project_id}"),
+                                            &project.name,
+                                            on,
+                                        )
+                                        .on_press(
+                                            move |s: &mut Workspace| {
+                                                s.set_project_account(
+                                                    project_id.clone(),
+                                                    choice.clone(),
+                                                )
+                                            },
+                                        ),
+                                    );
+                                }
                             }
+                            chips
                         }),
                 );
             let action = move |action: &'static str| {
@@ -320,53 +331,35 @@ impl Workspace {
             }
             card = card.child(line);
         }
-        let kind = state.account_kind;
-        let mut providers = row().gap(ui(4.));
-        for (value, label) in [("claude", "Claude"), ("codex", "Codex")] {
-            providers = providers.child(
-                selected(format!("account-kind-{value}"), label, kind == value)
-                    .on_press(move |s: &mut Workspace| s.settings_state.account_kind = value),
+        let mut connect = row()
+            .gap(ui(8.))
+            .py(ui(11.))
+            .border_sides([1., 0., 0., 0.], rgba(crate::colors::STROKE))
+            .border_layout();
+        for (kind, label) in [
+            ("claude", "Connect a Claude account"),
+            ("codex", "Connect a Codex account"),
+        ] {
+            connect = connect.child(
+                button(label)
+                    .key(format!("connect-{kind}-account"))
+                    .child(icon(&icons::PLUS))
+                    .on_press(move |s: &mut Workspace| {
+                        s.save_settings(
+                            Method::POST,
+                            "/api/agents/accounts".into(),
+                            json!({"action": "connect", "kind": kind}),
+                        )
+                    }),
             );
         }
-        let slug = state
-            .text("account-name")
-            .to_lowercase()
-            .split(|c: char| !c.is_ascii_alphanumeric())
-            .filter(|part| !part.is_empty())
-            .collect::<Vec<_>>()
-            .join("-");
-        card.child(setting_row("Add an account").child(providers))
-            .child(
-                row()
-                    .gap(ui(8.))
-                    .pb(ui(6.))
-                    .child(state.field("account-name").w(ui(180.)))
-                    .child(state.field("account-folder").grow(1.))
-                    .child(
-                        button("Add")
-                            .key("add-account")
-                            .on_press(|s: &mut Workspace| {
-                                let state = &s.settings_state;
-                                let body = json!({
-                                    "action": "add",
-                                    "kind": state.account_kind,
-                                    "name": state.text("account-name"),
-                                    "folder": state.text("account-folder"),
-                                });
-                                s.save_settings(Method::POST, "/api/agents/accounts".into(), body);
-                            }),
-                    ),
+        card.child(connect).child(
+            text(
+                Ink::new(11.).hex(crate::colors::INK_MUTED),
+                "Opens the sign-in in your browser. The account takes the name of the email you sign in with.",
             )
-            .child(
-                text(
-                    Ink::new(11.).hex(crate::colors::INK_MUTED),
-                    format!(
-                        "An empty folder means ~/.{kind}-{}. It is created if missing.",
-                        if slug.is_empty() { "name" } else { &slug }
-                    ),
-                )
-                .pb(ui(6.)),
-            )
+            .pb(ui(6.)),
+        )
     }
 
     fn folder_settings(&self, data: &Value) -> El {
@@ -708,74 +701,6 @@ impl Workspace {
                 }
             }
         });
-    }
-
-    /// Which account each project's new chats start on.
-    fn project_account_settings(&self) -> El {
-        let mut card = section(
-            "Accounts by project",
-            "New chats in a project start on the account chosen for it. Any chat can still switch from the provider menu in its message box.",
-        );
-        let label = |id: Option<&String>| {
-            id.and_then(|id| self.accounts.iter().find(|account| &account.id == id))
-                .map_or_else(
-                    || "Default".to_owned(),
-                    |account| {
-                        let provider = match account.kind.as_str() {
-                            "codex" => "Codex",
-                            _ => "Claude",
-                        };
-                        format!("{provider} · {}", account.name)
-                    },
-                )
-        };
-        for project in &self.projects {
-            let Some(id) = project.id.clone() else {
-                continue;
-            };
-            let current = self.project_accounts.get(&id);
-            let toggle = id.clone();
-            let mut anchor = el().child(
-                button(&label(current))
-                    .key(format!("project-account-{id}"))
-                    .child(icon(&icons::CHEVRON_DOWN))
-                    .on_press(move |s: &mut Workspace| {
-                        let menu = &mut s.settings_state.project_menu;
-                        *menu = (menu.as_deref() != Some(&toggle)).then(|| toggle.clone());
-                    }),
-            );
-            if self.settings_state.project_menu.as_deref() == Some(id.as_str()) {
-                let mut menu = crate::ui::menu_surface()
-                    .key(format!("project-account-menu-{id}"))
-                    .pin(None, Some(ui(30.)), Some(0.), None)
-                    .w(ui(240.))
-                    .modal(true, |s: &mut Workspace| {
-                        s.settings_state.project_menu = None
-                    });
-                let choices =
-                    std::iter::once(None).chain(self.accounts.iter().map(|a| Some(&a.id)));
-                for choice in choices {
-                    let (project, account) = (id.clone(), choice.cloned());
-                    menu = menu.child(
-                        selected(
-                            format!(
-                                "project-account-{id}-{}",
-                                choice.map_or("default", String::as_str)
-                            ),
-                            &label(choice),
-                            choice == current,
-                        )
-                        .w_full()
-                        .on_press(move |s: &mut Workspace| {
-                            s.set_project_account(project.clone(), account.clone())
-                        }),
-                    );
-                }
-                anchor = anchor.child(menu);
-            }
-            card = card.child(setting_row(project.name.clone()).child(anchor));
-        }
-        card
     }
 
     /// Chooses the account `project`'s new chats start on; `None` returns it

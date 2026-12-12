@@ -170,7 +170,38 @@ pub(super) async fn accounts(state: &ServerState) -> ApiResult {
         let signing_in = pending.contains(&login_key(&account));
         async move { status(&resolver, account, signing_in).await }
     });
-    Ok(json!({"accounts": futures_util::future::join_all(statuses).await}))
+    let mut statuses = futures_util::future::join_all(statuses).await;
+    // A connected account is named after the email it signed in with.
+    let named: Vec<(String, String)> = statuses
+        .iter()
+        .filter(|status| !status.id.is_empty() && status.name.is_empty())
+        .filter_map(|status| Some((status.id.clone(), status.email.clone()?)))
+        .collect();
+    if !named.is_empty() {
+        let storage = state.client_storage.lock().await;
+        let mut accounts = accounts_from(&storage.select(&[ACCOUNTS_KEY]).await?);
+        for account in &mut accounts {
+            if let Some((_, email)) = named.iter().find(|(id, _)| *id == account.id) {
+                account.name.clone_from(email);
+            }
+        }
+        save(&storage, &accounts).await?;
+    }
+    for status in &mut statuses {
+        if status.name.is_empty() {
+            status.name = status.email.clone().unwrap_or_else(|| {
+                format!(
+                    "New {} account",
+                    if status.kind == WorkspaceAgentKind::Codex {
+                        "Codex"
+                    } else {
+                        "Claude"
+                    }
+                )
+            });
+        }
+    }
+    Ok(json!({"accounts": statuses}))
 }
 
 fn login_key(account: &ProviderAccount) -> String {
@@ -296,11 +327,8 @@ async fn run_cli(
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "action")]
 enum AccountAction {
-    Add {
+    Connect {
         kind: WorkspaceAgentKind,
-        name: String,
-        #[serde(default)]
-        folder: String,
     },
     Remove {
         id: String,
@@ -320,26 +348,21 @@ enum AccountAction {
 pub(super) async fn act(state: &ServerState, request: axum::extract::Request) -> ApiResult {
     let bad = |message: &str| api_error(StatusCode::BAD_REQUEST, message);
     match super::api_body(request).await? {
-        AccountAction::Add { kind, name, folder } => {
-            let name = name.trim();
-            if name.is_empty() || agent_kind(&kind).is_none() {
-                return Err(bad("An account needs a name and a provider"));
+        AccountAction::Connect { kind } => {
+            if agent_kind(&kind).is_none() {
+                return Err(bad("Unknown provider"));
             }
-            let storage = state.client_storage.lock().await;
-            let mut accounts = accounts_from(&storage.select(&[ACCOUNTS_KEY]).await?);
-            let account = new_account(
-                &accounts,
-                kind,
-                name,
-                folder.trim(),
-                state.allowed_paths.home_directory(),
-            )
-            .map_err(|error| bad(&error))?;
-            std::fs::create_dir_all(&account.folder)?;
-            let message = format!("Added {}. Sign in to use it.", account.name);
-            accounts.push(account);
-            save(&storage, &accounts).await?;
-            Ok(json!({"message": message}))
+            let account = {
+                let storage = state.client_storage.lock().await;
+                let mut accounts = accounts_from(&storage.select(&[ACCOUNTS_KEY]).await?);
+                let account = new_account(&accounts, kind, state.allowed_paths.home_directory());
+                std::fs::create_dir_all(&account.folder)?;
+                accounts.push(account.clone());
+                save(&storage, &accounts).await?;
+                account
+            };
+            start_login(state, account);
+            Ok(json!({"message": "Sign in in your browser to connect the account."}))
         }
         AccountAction::Remove { id } => {
             let storage = state.client_storage.lock().await;
@@ -350,28 +373,7 @@ pub(super) async fn act(state: &ServerState, request: axum::extract::Request) ->
             Ok(json!({"message": "Removed the account. Its folder was kept."}))
         }
         AccountAction::Login { kind, id } => {
-            let account = find(state, kind, &id).await?;
-            let key = login_key(&account);
-            if !state
-                .account_logins
-                .lock()
-                .expect("login lock")
-                .insert(key.clone())
-            {
-                return Ok(json!({"message": "Finish signing in in your browser."}));
-            }
-            let resolver = Arc::clone(&state.agent_command_resolver);
-            let pending = Arc::clone(&state.account_logins);
-            tokio::spawn(async move {
-                let cli = agent_kind(&account.kind).expect("account provider");
-                let arguments: &[&str] = match cli {
-                    AgentKind::Codex => &["login"],
-                    _ => &["auth", "login"],
-                };
-                // The CLI opens the browser and waits for its local callback.
-                let _ = run_cli(&resolver, cli, &account, arguments, LOGIN_TIMEOUT).await;
-                pending.lock().expect("login lock").remove(&key);
-            });
+            start_login(state, find(state, kind, &id).await?);
             Ok(json!({"message": "Finish signing in in your browser."}))
         }
         AccountAction::Logout { kind, id } => {
@@ -392,6 +394,31 @@ pub(super) async fn act(state: &ServerState, request: axum::extract::Request) ->
             Ok(json!({"message": format!("Signed out of {}.", account.name)}))
         }
     }
+}
+
+/// Runs the account's CLI sign-in in the background: it opens the browser and
+/// waits for its local callback. A second request while one runs is a no-op.
+fn start_login(state: &ServerState, account: ProviderAccount) {
+    let key = login_key(&account);
+    if !state
+        .account_logins
+        .lock()
+        .expect("login lock")
+        .insert(key.clone())
+    {
+        return;
+    }
+    let resolver = Arc::clone(&state.agent_command_resolver);
+    let pending = Arc::clone(&state.account_logins);
+    tokio::spawn(async move {
+        let cli = agent_kind(&account.kind).expect("account provider");
+        let arguments: &[&str] = match cli {
+            AgentKind::Codex => &["login"],
+            _ => &["auth", "login"],
+        };
+        let _ = run_cli(&resolver, cli, &account, arguments, LOGIN_TIMEOUT).await;
+        pending.lock().expect("login lock").remove(&key);
+    });
 }
 
 /// An added account, or the provider's default one for an empty id.
@@ -436,85 +463,45 @@ async fn save(
         .await
 }
 
-/// A uniquely named account whose folder defaults to `~/.<provider>-<name>`.
+/// The next connected account: `~/.<provider>-account-<n>` for its folder,
+/// and no name until it signs in and takes its email.
 fn new_account(
     existing: &[ProviderAccount],
     kind: WorkspaceAgentKind,
-    name: &str,
-    folder: &str,
     home: &Path,
-) -> Result<ProviderAccount, String> {
-    let slug = name
-        .to_lowercase()
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|part| !part.is_empty())
-        .collect::<Vec<_>>()
-        .join("-");
-    let slug = if slug.is_empty() {
-        "account".into()
-    } else {
-        slug
-    };
-    let folder = match folder {
-        "" => home.join(format!(".{}-{slug}", kind.as_str())),
-        "~" => home.to_path_buf(),
-        path => path
-            .strip_prefix("~/")
-            .map_or_else(|| PathBuf::from(path), |rest| home.join(rest)),
-    };
-    if !folder.is_absolute() {
-        return Err("Choose a full folder path, such as ~/.claude-work".into());
-    }
-    let folder = folder.to_string_lossy().into_owned();
-    if existing.iter().any(|account| account.folder == folder) {
-        return Err("Another account already uses that folder".into());
-    }
-    let base = format!("{}-{slug}", kind.as_str());
-    let id = (1..)
+) -> ProviderAccount {
+    (2..)
         .map(|n| {
-            if n == 1 {
-                base.clone()
-            } else {
-                format!("{base}-{n}")
+            let id = format!("{}-account-{n}", kind.as_str());
+            let folder = home.join(format!(".{id}")).to_string_lossy().into_owned();
+            ProviderAccount {
+                id,
+                kind: kind.clone(),
+                name: String::new(),
+                folder,
             }
         })
-        .find(|id| existing.iter().all(|account| &account.id != id))
-        .expect("unique account id");
-    Ok(ProviderAccount {
-        id,
-        kind,
-        name: name.into(),
-        folder,
-    })
+        .find(|candidate| {
+            existing
+                .iter()
+                .all(|account| account.id != candidate.id && account.folder != candidate.folder)
+        })
+        .expect("a free account slot")
 }
 
 #[test]
-fn new_accounts_get_unique_ids_and_home_relative_folders() {
+fn connected_accounts_take_the_next_free_folder() {
     let home = Path::new("/Users/me");
-    let first = new_account(&[], WorkspaceAgentKind::Claude, "Aivre Work", "", home).unwrap();
-    assert_eq!(first.id, "claude-aivre-work");
-    assert_eq!(first.folder, "/Users/me/.claude-aivre-work");
+    let first = new_account(&[], WorkspaceAgentKind::Claude, home);
+    assert_eq!(first.id, "claude-account-2");
+    assert_eq!(first.folder, "/Users/me/.claude-account-2");
+    assert!(first.name.is_empty());
     let second = new_account(
         std::slice::from_ref(&first),
         WorkspaceAgentKind::Claude,
-        "Aivre work",
-        "~/accounts/aivre",
         home,
-    )
-    .unwrap();
-    assert_eq!(second.id, "claude-aivre-work-2");
-    assert_eq!(second.folder, "/Users/me/accounts/aivre");
-    assert!(
-        new_account(
-            &[first],
-            WorkspaceAgentKind::Claude,
-            "Again",
-            "~/.claude-aivre-work",
-            home
-        )
-        .is_err()
     );
-    assert!(new_account(&[], WorkspaceAgentKind::Codex, "Relative", "codex", home).is_err());
+    assert_eq!(second.folder, "/Users/me/.claude-account-3");
 }
 
 #[test]
