@@ -271,8 +271,10 @@ async fn status(
 
 /// "max_20x" reads "Max 20x"; the tier is more specific than the subscription.
 fn plan_label(report: &Value) -> Option<String> {
+    // Organization plans report an unhelpful "other" tier.
     let raw = report["planTier"]
         .as_str()
+        .filter(|tier| *tier != "other")
         .or_else(|| report["subscriptionType"].as_str())?;
     let words = raw
         .split(['_', '-', ' '])
@@ -285,7 +287,20 @@ fn plan_label(report: &Value) -> Option<String> {
                 .unwrap_or_default()
         })
         .collect::<Vec<_>>();
-    (!words.is_empty()).then(|| words.join(" "))
+    let plan = (!words.is_empty()).then(|| words.join(" "))?;
+    // A team or enterprise login belongs to an organization, which tells
+    // apart two logins with one email.
+    Some(
+        match report["orgName"].as_str().filter(|_| {
+            matches!(
+                report["subscriptionType"].as_str(),
+                Some("team" | "enterprise")
+            )
+        }) {
+            Some(org) => format!("{org} · {plan}"),
+            None => plan,
+        },
+    )
 }
 
 /// Runs the account's CLI with its folder: whether it succeeded, stdout and stderr.
@@ -515,4 +530,11 @@ fn plans_read_as_words() {
         Some("Pro")
     );
     assert_eq!(plan_label(&json!({})), None);
+    assert_eq!(
+        plan_label(
+            &json!({"subscriptionType": "team", "planTier": "other", "orgName": "Aivre Inc."})
+        )
+        .as_deref(),
+        Some("Aivre Inc. · Team")
+    );
 }
