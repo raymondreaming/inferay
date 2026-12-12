@@ -193,11 +193,28 @@ impl Workspace {
         )
         .on_input_key(move |s: &mut Workspace, event, tx| {
             // → moves the caret through a draft, and from its end on to the graph.
+            // Shift+←/→ switch workspace tabs from an empty draft; a draft keeps
+            // them for extending its selection.
             let edit = &s.conversations[index].input.edit;
             let to_graph = matches!(event.key, rune::Key::Right)
                 && event.mods == rune::Mods::default()
                 && !edit.is_composing()
                 && edit.range() == (edit.text.len(), edit.text.len());
+            let to_tab = matches!(event.key, rune::Key::Left | rune::Key::Right)
+                && event.mods
+                    == (rune::Mods {
+                        shift: true,
+                        ..rune::Mods::default()
+                    })
+                && edit.text.is_empty();
+            if to_tab {
+                let direction = if matches!(event.key, rune::Key::Left) {
+                    -1
+                } else {
+                    1
+                };
+                return s.step_project(direction, tx);
+            }
             (to_graph && s.show_graph(None, tx)) || s.completion_key(index, event, tx)
         })
         .on_input_change(move |s: &mut Workspace, _| s.draft_changed(index));

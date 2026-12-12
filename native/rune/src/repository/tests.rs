@@ -1073,14 +1073,15 @@ fn shift_arrows_step_through_open_workspace_tabs() {
         shift: true,
         ..Mods::default()
     };
-    // The focused composer keeps Shift+arrows for its own selection.
+    // A draft keeps Shift+arrows for extending its selection…
+    rt.state.conversations[0].input.set_content("draft");
+    frames(&mut rt, 2);
     press(&mut rt, Key::Right, shift);
     assert_eq!(rt.state.project, 0);
-    rt.update(|s, tx| {
-        s.conversations[0].input.edit.focused = false;
-        tx.blur();
-    });
+    // …but from the usual empty, focused message box they switch tabs.
+    rt.state.conversations[0].input.set_content("");
     frames(&mut rt, 2);
+    assert!(rt.state.conversations[0].input.is_focused());
     press(&mut rt, Key::Right, shift);
     assert_eq!(rt.state.project, 2, "skips the closed tab");
     press(&mut rt, Key::Right, shift);
@@ -1110,4 +1111,53 @@ fn a_repository_opened_in_place_of_another_keeps_changes_beside_the_graph() {
         panel[0] > graph[0] && panel[1] < graph[1] + graph[3],
         "Changes sits beside the graph, not under it: {panel:?} {graph:?}"
     );
+}
+
+#[test]
+fn shift_arrows_switch_between_single_chat_tabs_both_ways() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut rt, _, _) = repository_workspace(directory.path());
+    rt.update(|s, _| {
+        s.projects[0].id = Some("first".into());
+        s.projects.push(crate::workspace::Project {
+            id: Some("second".into()),
+            name: "Second".into(),
+            repositories: Vec::new(),
+            selected_repository: None,
+            selected: 1,
+            dock: serde_json::Value::Null,
+            dock_workspace: None,
+        });
+        let config = s.default_config.clone();
+        s.conversations.push(crate::workspace::Conversation::new(
+            1,
+            crate::input::TextInput::new(),
+            config,
+        ));
+    });
+    frames(&mut rt, 2);
+    let shift = Mods {
+        shift: true,
+        ..Mods::default()
+    };
+    for (key, project) in [
+        (Key::Right, 1),
+        (Key::Left, 0),
+        (Key::Right, 1),
+        (Key::Right, 0),
+    ] {
+        // Whatever the single chat's message box does with focus on arrival.
+        rt.update(|s, _| {
+            let chat = s
+                .conversations
+                .iter_mut()
+                .position(|chat| chat.project == s.project)
+                .unwrap();
+            s.conversations[chat].input.focus();
+        });
+        frames(&mut rt, 2);
+        press(&mut rt, key, shift);
+        assert_eq!(rt.state.project, project);
+    }
 }
