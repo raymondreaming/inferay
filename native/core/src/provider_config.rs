@@ -454,17 +454,42 @@ fn catalog() -> &'static AgentCatalog {
             models: with_max_reasoning(
                 models(&[
                     (
+                        "gpt-6.3-astra",
+                        "GPT-6.3 Astra",
+                        "Latest frontier model",
+                        Some("Astra 6.3"),
+                    ),
+                    (
+                        "gpt-6.2-sol",
+                        "GPT-6.2 Sol",
+                        "Everyday coding workhorse",
+                        Some("Sol 6.2"),
+                    ),
+                    (
+                        "gpt-6.2-astra",
+                        "GPT-6.2 Astra",
+                        "Previous Astra",
+                        Some("Astra 6.2"),
+                    ),
+                    (
+                        "gpt-6.1-terra",
+                        "GPT-6.1 Terra",
+                        "Fast visual and everyday work",
+                        Some("Terra 6.1"),
+                    ),
+                    (
+                        "gpt-6.1-sol",
+                        "GPT-6.1 Sol",
+                        "Previous Sol",
+                        Some("Sol 6.1"),
+                    ),
+                    (
                         "gpt-6-astra",
                         "GPT-6 Astra",
                         "Complex agentic work",
                         Some("Astra"),
                     ),
-                    (
-                        "gpt-6-sol",
-                        "GPT-6 Sol",
-                        "★ Everyday coding workhorse",
-                        Some("Sol"),
-                    ),
+                    ("gpt-6-sol", "GPT-6 Sol", "Earlier Sol model", Some("Sol")),
                     (
                         "gpt-6-luna",
                         "GPT-6 Luna",
@@ -482,6 +507,11 @@ fn catalog() -> &'static AgentCatalog {
                     ("gpt-5.5", "GPT-5.5", "Legacy coding model", None),
                 ]),
                 &[
+                    ("gpt-6.3-astra", "ultra"),
+                    ("gpt-6.2-sol", "ultra"),
+                    ("gpt-6.2-astra", "ultra"),
+                    ("gpt-6.1-terra", "ultra"),
+                    ("gpt-6.1-sol", "ultra"),
                     ("gpt-6-astra", "ultra"),
                     ("gpt-6-sol", "ultra"),
                     ("gpt-6-luna", "max"),
@@ -490,7 +520,7 @@ fn catalog() -> &'static AgentCatalog {
                     ("gpt-5.6-luna", "max"),
                 ],
             ),
-            default_model: "gpt-6-astra".into(),
+            default_model: "gpt-6.3-astra".into(),
             reasoning_levels: [
                 ("low", "Low", "Fast responses (default)"),
                 ("medium", "Medium", "Balanced"),

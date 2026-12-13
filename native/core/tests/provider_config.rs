@@ -93,3 +93,27 @@ fn chats_keep_only_listed_accounts_of_their_own_provider() {
         ""
     );
 }
+
+#[test]
+fn current_codex_models_resolve_without_losing_model_or_effort() {
+    for model in [
+        "gpt-6.3-astra",
+        "gpt-6.2-sol",
+        "gpt-6.2-astra",
+        "gpt-6.1-terra",
+        "gpt-6.1-sol",
+    ] {
+        let settings =
+            resolve(&json!({"agentKind": "codex", "model": model, "reasoningLevel": "ultra"}));
+        assert_eq!(settings.model, model);
+        assert_eq!(settings.reasoning_level, "ultra");
+    }
+    assert_eq!(
+        resolve(&json!({"agentKind": "codex"})).model,
+        "gpt-6.3-astra"
+    );
+    assert_ne!(
+        inferay_core::provider_config::model_label("codex", "gpt-6.3-astra"),
+        inferay_core::provider_config::model_label("codex", "gpt-6.2-astra")
+    );
+}
