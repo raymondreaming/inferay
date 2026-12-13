@@ -111,6 +111,7 @@ fn is_untracked_git_file(cwd: &str, file_path: &str) -> bool {
     run_git_timed(
         &[
             "--literal-pathspecs",
+            "--no-optional-locks",
             "status",
             "--porcelain=v1",
             "--untracked-files=all",
@@ -2379,6 +2380,7 @@ pub fn get_git_change_summary(cwd: &str) -> Option<GitChangeSummary> {
 fn git_status(cwd: &str, include_stats: bool) -> Option<GitStatusResult> {
     let raw = run_git(
         &[
+            "--no-optional-locks",
             "status",
             "--porcelain=v1",
             "-z",
@@ -2859,6 +2861,17 @@ pub struct GitGraphInput {
 }
 
 pub fn prepare_git_graph(cwd: &str) -> GitGraphInput {
+    prepare_git_graph_with_status(cwd, None)
+}
+
+pub fn prepare_git_graph_with_status(cwd: &str, status: Option<&GitStatusResult>) -> GitGraphInput {
+    let read_status = |tree: &GitWorktree| {
+        if tree.is_current && status.is_some() {
+            status.cloned()
+        } else {
+            get_git_status(&tree.path)
+        }
+    };
     let mut worktrees = get_git_worktrees(cwd);
     let (operation, refs_by_target, stashes, statuses) = std::thread::scope(|scope| {
         let deadline = git_exec::current_git_deadline();
@@ -2882,7 +2895,7 @@ pub fn prepare_git_graph(cwd: &str) -> GitGraphInput {
                     scope.spawn(move || {
                         git_exec::with_git_deadline_until(deadline, || {
                             (!worktree.bare && (!worktree.locked || worktree.is_current))
-                                .then(|| get_git_status(&worktree.path))
+                                .then(|| read_status(worktree))
                                 .flatten()
                         })
                     })
@@ -2891,7 +2904,7 @@ pub fn prepare_git_graph(cwd: &str) -> GitGraphInput {
             let first = &chunk[0];
             statuses.push(
                 (!first.bare && (!first.locked || first.is_current))
-                    .then(|| get_git_status(&first.path))
+                    .then(|| read_status(first))
                     .flatten(),
             );
             statuses.extend(

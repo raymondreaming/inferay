@@ -243,22 +243,74 @@ pub fn project(body: &Value) -> Result<Value, String> {
     if ids.len() > 512 || ids.iter().any(|id| !id.is_string()) {
         return Err("Invalid dock panels".into());
     }
-    let mut ids = ids
+    let ids = ids
         .iter()
         .filter_map(Value::as_str)
         .map(str::to_owned)
         .collect::<Vec<_>>();
-    let mut seen = std::collections::HashSet::new();
-    ids.retain(|id| seen.insert(id.clone()));
     let columns = body["columns"].as_u64().unwrap_or(1).clamp(1, 4) as usize;
-    let display_columns = (body["visibleColumns"]
+    let visible = body["visibleColumns"]
         .as_u64()
         .unwrap_or(columns as u64)
-        .clamp(1, columns as u64) as usize)
-        .min(ids.len().max(1));
+        .clamp(1, columns as u64) as usize;
+    let (tree, saved, display_columns) = resolve(
+        ids,
+        columns,
+        visible,
+        &body["saved"],
+        &body["legacy"],
+        &body["action"],
+    )?;
+    let tree = tree.map(|tree| tree.constrain(display_columns).pad_rows(display_columns));
+    let horizontal = tree.as_ref().map_or(1, |tree| tree.span("horizontal"));
+    let canvas = DockCanvas {
+        min_height: tree
+            .as_ref()
+            .map_or_else(|| "100%".into(), Tree::minimum_canvas_height),
+        width: format!(
+            "{}%",
+            if tree.is_some() {
+                horizontal as f64 / display_columns as f64 * 100.
+            } else {
+                100.
+            }
+        ),
+        sparse: tree.is_some() && horizontal < display_columns,
+    };
+    Ok(json!(DockLayout {
+        saved,
+        tree,
+        canvas,
+    }))
+}
+
+pub fn native_grid(ids: Vec<String>, width: f32, saved: &Value) -> (Option<Tree>, f32, f32, f32) {
+    let visible = (width as f64 / MIN_COLUMN_WIDTH).floor().clamp(1., 3.) as usize;
+    let Ok((tree, _, columns)) = resolve(ids, 3, visible, saved, &Value::Null, &Value::Null) else {
+        return (None, 1., 1., 180.);
+    };
+    let tree = tree.map(|tree| tree.constrain(columns).pad_rows(columns));
+    let fraction = tree.as_ref().map_or(1., Tree::minimum_height_fraction) as f32;
+    let width = tree
+        .as_ref()
+        .map_or(1., |tree| tree.span("horizontal") as f32 / columns as f32);
+    (tree, width, (0.5 / fraction).max(1.), 180. / fraction)
+}
+
+fn resolve(
+    mut ids: Vec<String>,
+    columns: usize,
+    visible: usize,
+    saved: &Value,
+    legacy: &Value,
+    action: &Value,
+) -> Result<(Option<Tree>, DockSaved, usize), String> {
+    let mut seen = std::collections::HashSet::new();
+    ids.retain(|id| seen.insert(id.clone()));
+    let display_columns = visible.min(ids.len().max(1));
     let preset = (Some("grid".to_owned()), columns);
-    let saved = body.get("saved").filter(|value| value.is_object());
-    let legacy = body.get("legacy").filter(|value| value.is_object());
+    let saved = saved.is_object().then_some(saved);
+    let legacy = legacy.is_object().then_some(legacy);
     let stored = saved.map(|s| &s["tree"]).or(legacy);
     let tree = stored
         .and_then(|v| serde_json::from_value::<Tree>(v.clone()).ok())
@@ -296,7 +348,7 @@ pub fn project(body: &Value) -> Result<Value, String> {
     } else {
         build(&ordered, columns)
     };
-    let action = &body["action"];
+
     if action.is_object() {
         tree = tree.map(|t| t.constrain(display_columns).pad_rows(display_columns));
         if action["type"] == "resize" {
@@ -373,25 +425,5 @@ pub fn project(body: &Value) -> Result<Value, String> {
         tree: tree.clone(),
         preset,
     };
-    let tree = tree.map(|tree| tree.constrain(display_columns).pad_rows(display_columns));
-    let horizontal = tree.as_ref().map_or(1, |tree| tree.span("horizontal"));
-    let canvas = DockCanvas {
-        min_height: tree
-            .as_ref()
-            .map_or_else(|| "100%".into(), Tree::minimum_canvas_height),
-        width: format!(
-            "{}%",
-            if tree.is_some() {
-                horizontal as f64 / display_columns as f64 * 100.
-            } else {
-                100.
-            }
-        ),
-        sparse: tree.is_some() && horizontal < display_columns,
-    };
-    Ok(json!(DockLayout {
-        saved,
-        tree,
-        canvas,
-    }))
+    Ok((tree, saved, display_columns))
 }

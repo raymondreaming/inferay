@@ -79,8 +79,19 @@ impl Workspace {
                 button("Load older messages")
                     .key(format!("older-messages-{index}"))
                     .on_press_tx(move |s: &mut Workspace, tx| {
-                        let limit = s.conversations[index].transcript.rows().len() + 200;
-                        s.load_chat(index, limit, tx);
+                        let chat = &s.conversations[index];
+                        if let (Some(commands), Some(pane), Some(first)) = (&chat.commands, &chat.pane, chat.transcript.rows().first()) {
+                            let (completed, _) = tokio::sync::oneshot::channel();
+                            let command = super::live::Command {
+                                message: serde_json::json!({"type":"chat:history","paneId":pane,"before":first.message.id}),
+                                completed,
+                            };
+                            match commands.try_send(command) {
+                                Ok(()) | Err(tokio::sync::mpsc::error::TrySendError::Full(_)) => return,
+                                Err(tokio::sync::mpsc::error::TrySendError::Closed(_)) => {}
+                            }
+                        }
+                        s.load_chat(index, chat.transcript.rows().len() + 200, tx);
                     }),
             );
         }
@@ -122,7 +133,8 @@ impl Workspace {
                 },
                 move |s: &Workspace, i| s.transcript_row(index, i),
             )
-            .virtual_rows_version(chat.transcript.revision());
+            .virtual_rows_version(chat.transcript.revision())
+            .virtual_rows_append_only();
         let mut pane = col()
             .key(format!("transcript-pane-{index}"))
             .grow(1.)

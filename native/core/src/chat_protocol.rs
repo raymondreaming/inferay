@@ -182,6 +182,8 @@ pub struct ChatTranscriptUpdate<'a> {
     base_revision: u64,
     revision: u64,
     reset: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    evict: Option<usize>,
     start: usize,
     delete_count: usize,
     messages: Vec<ChatTranscriptChange<'a>>,
@@ -209,6 +211,7 @@ pub struct ChatMessageBuffer {
     published: Vec<PublishedMessage>,
     replaced_content: HashSet<String>,
     reset_pending: bool,
+    evicted: usize,
     message_chars: Vec<usize>,
     total_chars: usize,
     // Short reconnects replay exact suffix splices. Bound both count and bytes;
@@ -495,6 +498,11 @@ impl ChatMessageBuffer {
         self.prepare_render_model();
     }
 
+    pub fn evict_replica_prefix(&mut self, count: usize) {
+        self.messages.drain(..count);
+        self.mark_changed(0);
+    }
+
     /// Apply an already admitted renderer splice without finalizing streaming rows.
     /// Returns the first affected presentation row, including preceding tool groups.
     pub fn splice_replica_messages(
@@ -533,7 +541,11 @@ impl ChatMessageBuffer {
         let Some(start) = self.render_dirty_start.take() else {
             return;
         };
-        for index in start..self.messages.len() {
+        self.prepare_range(start, self.messages.len());
+    }
+
+    fn prepare_range(&mut self, start: usize, end: usize) {
+        for index in start..end {
             let cached = self.messages[index].render.take();
             let message = &self.messages[index];
             let mut render = if message.role == "tool"
@@ -752,7 +764,8 @@ impl ChatMessageBuffer {
             });
         }
         let update = serde_json::to_value(ChatTranscriptUpdate {
-            version: 1,
+            version: if !reset && self.evicted > 0 { 2 } else { 1 },
+            evict: (!reset && self.evicted > 0).then_some(self.evicted),
             epoch: self.epoch(),
             base_revision: self.published_revision,
             revision: self.revision,
@@ -775,6 +788,7 @@ impl ChatMessageBuffer {
         self.published_revision = self.revision;
         self.dirty_start = None;
         self.reset_pending = false;
+        self.evicted = 0;
         let bytes = serde_json::to_vec(&update)
             .expect("transcript update serialization")
             .len();
@@ -1092,8 +1106,31 @@ impl ChatMessageBuffer {
         }
         self.messages.drain(..dropped);
         self.message_chars.drain(..dropped);
-        self.mark_changed(0);
-        self.reset_pending = true;
+        // Publish positions relative to the surviving prefix. Render indices
+        // are local to each replica, so only the changed suffix crosses the wire.
+        let removed = dropped.min(self.published.len());
+        self.published.drain(..removed);
+        self.evicted += removed;
+        let start = start.saturating_sub(dropped);
+        self.dirty_start = Some(start);
+        self.render_dirty_start = Some(start);
+        for message in &mut self.messages[..start] {
+            if let Some(render) = &mut message.render {
+                render.group_start = render.group_start.saturating_sub(dropped);
+                render.group_end = render.group_end.saturating_sub(dropped);
+                render.group_anchor = adjusted_index(render.group_anchor, dropped);
+            }
+        }
+        // The first group lost its predecessor and may have a new leader.
+        let end = self.messages[..start]
+            .iter()
+            .take_while(|m| m.render.as_ref().is_some_and(|r| r.group_start == 0))
+            .count();
+        if end > 0 {
+            self.prepare_range(0, end);
+            self.dirty_start = Some(start);
+            self.render_dirty_start = Some(start);
+        }
         self.current_assistant_index = adjusted_index(self.current_assistant_index, dropped);
         self.last_assistant_index = adjusted_index(self.last_assistant_index, dropped);
         self.current_tool_index = adjusted_index(self.current_tool_index, dropped);
@@ -1605,6 +1642,24 @@ mod output_reference_tests {
                 .unwrap()
                 .continues_after
         );
+    }
+}
+
+#[test]
+fn retention_publishes_bounded_evictions() {
+    let mut b = ChatMessageBuffer::default();
+    for _ in 0..CHAT_MESSAGE_RETAIN_LIMIT {
+        b.push_system("x");
+    }
+    b.take_update();
+    for _ in 0..3 {
+        b.push_system("y");
+        b.push_system("z");
+        let update = b.take_update().unwrap();
+        assert_eq!(update["evict"], 2);
+        assert_eq!(update["reset"], false);
+        assert_eq!(update["messages"].as_array().unwrap().len(), 2);
+        assert!(update.to_string().len() < 2000);
     }
 }
 

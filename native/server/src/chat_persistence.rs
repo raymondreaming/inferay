@@ -649,9 +649,11 @@ fn apply_update(connection: &Connection, pane: &str, mut update: Value) -> Store
             .as_u64()
             .ok_or_else(|| format!("Invalid transcript {key}"))
     };
-    if integer("version")? != 1 {
-        return Err("Unsupported transcript version".into());
-    }
+    let evict = match (integer("version")?, update.get("evict")) {
+        (1, None) => 0,
+        (2, Some(_)) if update["reset"] == false => i64::try_from(integer("evict")?)?,
+        _ => return Err("Unsupported transcript version".into()),
+    };
     let epoch = update["epoch"]
         .as_str()
         .filter(|epoch| !epoch.is_empty())
@@ -684,11 +686,21 @@ fn apply_update(connection: &Connection, pane: &str, mut update: Value) -> Store
     let prior_epoch = prior.as_ref().map(|(epoch, _)| epoch.as_str());
     // Splices maintain contiguous positions; the final index gives the count
     // without scanning the entire history on every streaming update.
-    let count: i64 = connection.query_row(
+    let first: i64 = connection.query_row(
+        "SELECT COALESCE(MIN(position),0) FROM transcript_messages WHERE pane=?1",
+        [pane],
+        |row| row.get(0),
+    )?;
+    let limit: i64 = connection.query_row(
         "SELECT COALESCE(MAX(position)+1,0) FROM transcript_messages WHERE pane=?1",
         [pane],
         |row| row.get(0),
     )?;
+    if evict > limit - first {
+        return Err("Invalid transcript eviction".into());
+    }
+    let origin = first + evict;
+    let count = limit - origin;
     if reset && changes.is_empty() && count > 0
         || prior_epoch == Some(epoch) && revision <= prior_revision
     {
@@ -713,46 +725,21 @@ fn apply_update(connection: &Connection, pane: &str, mut update: Value) -> Store
     if start > count || delete > count - start {
         return Err("Transcript splice is outside retained messages".into());
     }
-    let mut messages = Vec::with_capacity(changes.len());
-    for (offset, mut change) in changes.into_iter().enumerate() {
-        let Some(Value::Object(mut message)) = change.get_mut("message").map(Value::take) else {
-            return Err("Invalid transcript message".into());
-        };
-        let id = message
-            .get("id")
-            .and_then(Value::as_str)
-            .filter(|id| !id.is_empty())
-            .ok_or("Missing transcript message id")?;
-        let append = change.get("appendContent");
-        if message.contains_key("content") {
-            if append.is_some() {
-                return Err("Transcript patch includes both content and appendContent".into());
-            }
-        } else {
-            let previous: Option<String> = if reset {
-                None
-            } else {
-                connection.query_row("SELECT json_extract(body,'$.content') FROM transcript_messages WHERE pane=?1 AND position=?2 AND json_extract(body,'$.id')=?3", params![pane, start + i64::try_from(offset)?, id], |row| row.get(0)).optional()?
-            };
-            let mut content = previous.ok_or("Transcript message has no matching prior content")?;
-            if let Some(append) = append {
-                content.push_str(
-                    append
-                        .as_str()
-                        .ok_or("Invalid appended transcript content")?,
-                );
-            }
-            message.insert("content".into(), Value::String(content));
-        }
-        let message: ChatTranscriptMessage = serde_json::from_value(Value::Object(message))?;
-        messages.push(serde_json::to_string(&message)?);
+    let start = origin + start;
+    if evict > 0 {
+        connection.execute(
+            "DELETE FROM transcript_messages WHERE pane=?1 AND position<?2",
+            params![pane, origin],
+        )?;
     }
-    connection.execute(
-        "DELETE FROM transcript_messages WHERE pane=?1 AND position>=?2 AND position<?3",
-        params![pane, start, start + delete],
-    )?;
-    let shift = i64::try_from(messages.len())? - delete;
-    if shift != 0 {
+    let shift = i64::try_from(changes.len())? - delete;
+    if shift < 0 {
+        connection.execute(
+            "DELETE FROM transcript_messages WHERE pane=?1 AND position>=?2 AND position<?3",
+            params![pane, start + delete + shift, start + delete],
+        )?;
+    }
+    if shift != 0 && start + delete < limit {
         // Move the suffix out of the positive index range before shifting to avoid key collisions.
         connection.execute(
             "UPDATE transcript_messages SET position=-position-1 WHERE pane=?1 AND position>=?2",
@@ -763,10 +750,50 @@ fn apply_update(connection: &Connection, pane: &str, mut update: Value) -> Store
             params![pane, shift],
         )?;
     }
-    let mut insert = connection
-        .prepare("INSERT INTO transcript_messages(pane,position,body) VALUES(?1,?2,?3)")?;
-    for (offset, body) in messages.iter().enumerate() {
-        insert.execute(params![pane, start + i64::try_from(offset)?, body])?;
+    let mut insert = connection.prepare_cached(
+        "INSERT INTO transcript_messages(pane,position,body) VALUES(?1,?2,?3)
+         ON CONFLICT(pane,position) DO UPDATE SET body=excluded.body WHERE body<>excluded.body",
+    )?;
+    for (offset, mut change) in changes.into_iter().enumerate() {
+        let offset = i64::try_from(offset)?;
+        let Some(Value::Object(mut fields)) = change.get_mut("message").map(Value::take) else {
+            return Err("Invalid transcript message".into());
+        };
+        let complete = fields.contains_key("content");
+        let append = change.get("appendContent");
+        if complete && append.is_some() {
+            return Err("Transcript patch includes both content and appendContent".into());
+        }
+        if !complete {
+            if reset || offset >= delete {
+                return Err("Transcript message has no matching prior content".into());
+            }
+            fields.insert("content".into(), Value::String(String::new()));
+        }
+        let message: ChatTranscriptMessage = serde_json::from_value(Value::Object(fields))?;
+        if message.id.is_empty() {
+            return Err("Missing transcript message id".into());
+        }
+        let body = serde_json::to_string(&message)?;
+        if complete {
+            insert.execute(params![pane, start + offset, body])?;
+        } else {
+            let suffix = match append {
+                Some(value) => value
+                    .as_str()
+                    .ok_or("Invalid appended transcript content")?,
+                None => "",
+            };
+            // Preserve the validated previous text inside SQLite. A mismatched
+            // identity rolls back this entire splice, including prefix eviction.
+            let changed = connection.prepare_cached(
+                "UPDATE transcript_messages SET body=json_set(?4,'$.content',json_extract(body,'$.content') || ?5)
+                 WHERE pane=?1 AND position=?2 AND json_extract(body,'$.id')=?3")?
+                .execute(params![pane,start+offset,message.id,body,suffix])?;
+            if changed != 1 {
+                return Err("Transcript message has no matching prior content".into());
+            }
+        }
     }
     if let Some(old_epoch) = prior_epoch.filter(|old| *old != epoch) {
         connection.execute(
@@ -854,6 +881,41 @@ mod tests {
                 .claim_submission("another-pane", "id", body, "boot-two")
                 .await
                 .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn evicted_rows_keep_physical_positions_and_later_appends_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = ChatPersistence::new(dir.path().into());
+        let mut source = inferay_core::chat_protocol::ChatMessageBuffer::default();
+        for _ in 0..5 {
+            source.push_system(&"x".repeat(200_000));
+        }
+        store
+            .persist_update("p", &source.take_update().unwrap())
+            .await
+            .unwrap();
+        source.push_system("tail");
+        let update = source.take_update().unwrap();
+        assert_eq!(update["evict"], 1);
+        store.persist_update("p", &update).await.unwrap();
+        let revision = source.revision();
+        let id = &source.messages().last().unwrap().id;
+        store.persist_update("p",&serde_json::json!({"version":1,"epoch":source.epoch(),"revision":revision+1,"baseRevision":revision,"reset":false,"start":4,"deleteCount":1,"messages":[{"message":{"id":id,"role":"system"},"appendContent":"!"}]})).await.unwrap();
+        let rows = store.read_transcript("p").await.unwrap();
+        assert_eq!(rows.len(), 5);
+        assert_eq!(rows[0].id, source.messages()[0].id);
+        assert_eq!(rows[4].content, "tail!");
+        let db = Connection::open(dir.path().join("chat.sqlite3")).unwrap();
+        assert_eq!(
+            db.query_row(
+                "SELECT MIN(position) FROM transcript_messages WHERE pane='p'",
+                [],
+                |r| r.get::<_, i64>(0)
+            )
+            .unwrap(),
+            1
         );
     }
 
@@ -1112,6 +1174,47 @@ mod tests {
             measured[measured.len() - 1],
             measured.len()
         );
+    }
+}
+
+#[test]
+#[ignore = "release benchmark for concurrent saturated conversations"]
+fn benchmark_concurrent_retention() {
+    use inferay_core::chat_protocol::{CHAT_MESSAGE_RETAIN_LIMIT, ChatMessageBuffer};
+    for count in [1, 5, 10] {
+        let barrier = std::sync::Barrier::new(count);
+        std::thread::scope(|scope| {
+            for index in 0..count {
+                let barrier = &barrier;
+                scope.spawn(move || {
+                    let mut buffer = ChatMessageBuffer::default();
+                    let text = "a".repeat(100);
+                    for _ in 0..CHAT_MESSAGE_RETAIN_LIMIT {
+                        buffer.push_system(&text);
+                    }
+                    buffer.take_update();
+                    barrier.wait();
+                    let mut samples = vec![];
+                    for _ in 0..50 {
+                        let start = std::time::Instant::now();
+                        buffer.push_system(&text);
+                        let bytes = serde_json::to_vec(&buffer.take_update().unwrap())
+                            .unwrap()
+                            .len();
+                        samples.push(start.elapsed());
+                        assert!(bytes < 1024);
+                        if index == 0 && samples.len() == 1 {
+                            eprintln!("streams={count} bytes={bytes}");
+                        }
+                    }
+                    samples.sort();
+                    eprintln!(
+                        "streams={count} worker={index} p50={:?} p95={:?}",
+                        samples[25], samples[47]
+                    );
+                });
+            }
+        });
     }
 }
 

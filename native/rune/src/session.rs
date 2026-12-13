@@ -68,13 +68,23 @@ pub fn load(root: &Path) -> Result<Session> {
         .exists()
         .then(|| open(&preferences_path))
         .transpose()?;
+    let mut values = HashMap::<String, String>::new();
+    if let Some(db) = &prefs {
+        let mut query = db.prepare("SELECT key,value FROM entries WHERE key GLOB 'inferay-chat-input-*' OR key GLOB 'inferay-chat-model-*' OR key GLOB 'inferay-chat-reasoning-*' OR key GLOB 'inferay-chat-account-*' OR key GLOB 'native-workspace-dock:*'")?;
+        for entry in query.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))? {
+            let (key, value) = entry?;
+            values.insert(key, value);
+        }
+    }
     let value = |key: &str| -> Result<Option<String>> {
-        let Some(prefs) = &prefs else {
-            return Ok(None);
+        let Some(prefs) = &prefs else { return Ok(None) };
+        let raw = if key.starts_with("inferay-chat-") || key.starts_with("native-workspace-dock:") {
+            values.get(key).cloned()
+        } else {
+            prefs
+                .query_row("SELECT value FROM entries WHERE key=?", [key], |r| r.get(0))
+                .optional()?
         };
-        let raw: Option<String> = prefs
-            .query_row("SELECT value FROM entries WHERE key=?", [key], |r| r.get(0))
-            .optional()?;
         raw.map(|raw| {
             serde_json::from_str::<Option<String>>(&raw)
                 .with_context(|| format!("Invalid preference {key}"))

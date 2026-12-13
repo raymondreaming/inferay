@@ -97,6 +97,8 @@ fn main() {
         ..AppSpec::new("Inferay", (1280., 820.), placeholder, workspace::view)
     };
     let app = rune::App::new(spec)
+        .ambient_fps(30.)
+        .unfocused_fps(12.)
         .titlebar(rune::Titlebar::new(zoom::NATIVE_TITLEBAR_MIN_HEIGHT).traffic_lights(16., 14.))
         .chrome(rune::Chrome {
             full_size_content: true,

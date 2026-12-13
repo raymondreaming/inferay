@@ -33,15 +33,26 @@ pub fn update(f: impl FnOnce(&mut Workspace, &mut Tx) + Send + 'static) {
     }
 }
 
+pub fn update_if(f: impl FnOnce(&mut Workspace, &mut Tx) -> bool + Send + 'static) {
+    match HANDLE.get() {
+        Some(handle) => handle.update_if(f),
+        None => headless::queue(Box::new(move |s, tx| {
+            f(s, tx);
+        })),
+    }
+}
+
 fn deliver<T: Send + 'static>(
     live: Arc<AtomicBool>,
     value: T,
     done: impl FnOnce(&mut Workspace, T, &mut Tx) + Send + 'static,
 ) {
-    update(move |s, tx| {
-        if live.load(Ordering::Acquire) {
-            done(s, value, tx);
+    update_if(move |s, tx| {
+        if !live.load(Ordering::Acquire) {
+            return false;
         }
+        done(s, value, tx);
+        true
     });
 }
 
@@ -67,14 +78,27 @@ pub fn background<T: Send + 'static>(
 ) -> Task {
     let live = Arc::new(AtomicBool::new(true));
     let alive = live.clone();
-    RUNTIME.spawn_blocking(move || {
-        if !alive.load(Ordering::Acquire) {
+    static WORKERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+    let task = RUNTIME.spawn(async move {
+        let Ok(permit) = WORKERS.acquire().await else {
             return;
-        }
-        let value = work();
-        deliver(alive, value, done);
+        };
+        let _ = tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            if !alive.load(Ordering::Acquire) {
+                return;
+            }
+            let value = work();
+            if alive.load(Ordering::Acquire) {
+                deliver(alive, value, done);
+            }
+        })
+        .await;
     });
-    Task { live, abort: None }
+    Task {
+        live,
+        abort: Some(task.abort_handle()),
+    }
 }
 
 pub fn detached(future: impl std::future::Future<Output = ()> + Send + 'static) -> Task {

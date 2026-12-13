@@ -99,6 +99,61 @@ impl Block {
     }
 }
 
+#[derive(Default)]
+pub(crate) struct StreamingText {
+    parser: inferay_server::IncrementalMarkdown,
+    previous: Option<std::sync::Arc<ChatTranscriptMessage>>,
+    theme: String,
+    blocks: Vec<Block>,
+}
+
+impl StreamingText {
+    pub fn prepare(
+        &mut self,
+        message: &std::sync::Arc<ChatTranscriptMessage>,
+        theme: &str,
+    ) -> RichText {
+        if message.role != "assistant" {
+            return RichText::message(message, theme);
+        }
+        let append = self
+            .previous
+            .as_ref()
+            .filter(|old| old.id == message.id && theme == self.theme)
+            .and_then(|old| message.content.strip_prefix(&old.content));
+        if append.is_none() && message.is_streaming != Some(true) {
+            return RichText::message(message, theme);
+        }
+        // Match the final Markdown grammar even for unfinished code fences.
+        let Ok(patch) = self.parser.update(
+            append.unwrap_or(&message.content),
+            append.is_none(),
+            false,
+            true,
+        ) else {
+            *self = Self::default();
+            return RichText::message(message, theme);
+        };
+        self.blocks.truncate(patch.start);
+        self.blocks.extend(
+            patch
+                .blocks
+                .into_iter()
+                .map(|block| Block::prepare(block, theme)),
+        );
+        let rich = RichText {
+            blocks: self.blocks.clone(),
+        };
+        if message.is_streaming == Some(true) {
+            self.previous = Some(message.clone());
+            theme.clone_into(&mut self.theme);
+        } else {
+            *self = Self::default();
+        }
+        rich
+    }
+}
+
 impl RichText {
     pub(crate) fn prepare(text: &str, theme: &str) -> Self {
         Self {

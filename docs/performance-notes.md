@@ -4,15 +4,37 @@ The Rune app (`native/rune`) is the only desktop UI. Measure the native release 
 
 ## Current implementation
 
-Opened repositories retain their graph, selection, and scroll state across tab switches. Refresh uses the status already prepared by the shared Git graph engine. Graph row images are decoded off the UI thread before publication; unchanged images are reused. `INFERAY_PROFILE_GIT=1` logs preparation, history, image, and total durations. These changes require live latency and frame verification; do not describe them as instant or fully verified.
+Opened repositories retain their graph, selection, and scroll state across tab switches. Filesystem events trigger a shared status read for the project totals and visible graph. Focus changes and a periodic check cover missed events. Quick Open reuses per-repository file lists for up to 15 seconds and invalidates them on watched changes. Graph row images are decoded off the UI thread before publication; unchanged images are reused. `INFERAY_PROFILE_GIT=1` logs preparation, history, image, and total durations. These changes require live latency and frame verification; do not describe them as instant or fully verified.
 
-Chat uses variable-height virtualized rows, retained transcripts, revision-based replica repair, and background parsing. The transcript owns message/preparation correspondence and viewport publication. Prepared text shares immutable content, styles, and links across redraws; native rendering no longer reconstructs inline Markdown or hashes code-block bodies. Queued suffix updates coalesce before preparation, while activity transitions stay ordered so a queued turn gets its own clock. Theme jobs reuse prepared Markdown and retain source identity, preventing an older recolor from overwriting a newer streaming row. Repository theme preparation also runs in the background and shares the original diff and unified rows. Text selection uses Rune's runtime-owned selection, so selecting never re-runs the view. See [desktop app capabilities](../native/rune/README.md).
+Chat uses variable-height virtualized rows, retained transcripts, revision-based replica repair, and incremental Markdown parsing. The virtual list keeps its key version for text changes and tail appends. A background conversation can publish new text without asking Rune to redraw the visible project. The transcript owns message/preparation correspondence and viewport publication. Prepared text shares immutable content, styles, and links across redraws; native rendering no longer reconstructs inline Markdown or hashes code-block bodies. Queued suffix updates coalesce before preparation, while activity transitions stay ordered so a queued turn gets its own clock. Theme jobs reuse prepared Markdown and retain source identity, preventing an older recolor from overwriting a newer streaming row. Repository theme preparation also runs in the background and shares the original diff and unified rows. Text selection uses Rune's runtime-owned selection, so selecting never re-runs the view. See [desktop app capabilities](../native/rune/README.md).
 
 Native syntax preparation has one owner in `native/rune/src/syntax.rs`, shared by chat and repository diffs. The classifier returns typed runs to native callers and flattens them only for HTTP serialization. Bundled palettes are prepared once rather than searched and decoded for every token. Conversation initialization has one constructor, and the shared transcript replica owns its reconnect request; unused browser insertion merging and string adapters have been removed.
 
+## Long conversations and file search
+
+When the history limit removes old messages, a version 2 update reports how many leading rows to evict before applying the suffix splice. Ordinary splices remain version 1. Positions in SQLite can start above zero. The oldest retained position is the origin for the next splice. Loading older history uses the first visible history ID as an anchor and keeps the live connection open.
+
+A release test filled each buffer with 5,000 system messages of 100 ASCII characters, then appended 50 messages per worker. A single update encoded to 532 bytes. Before prefix eviction support, the equivalent reset encoded to 1,849,045 bytes. The table reports the range of individual worker medians for preparing and encoding each update. These synthetic streams exclude model inference, database writes and drawing.
+
+| Concurrent buffers | Median per update |
+|---|---:|
+| 1 | 75 µs |
+| 5 | 82–105 µs |
+| 10 | 112–222 µs |
+
+Claude and Codex produce the same typed text fragment for ordinary replies. Only adjacent queued fragments from the same block can combine. Events with additional metadata keep their full payload. The transcript counts new UTF-16 units as they arrive and checks the boundary of each append for a skill fence. Replacements, eviction, adjacent assistant rows and skill cards still receive the checks they need.
+
+In a release test, applying 10,000 preconstructed text events to one growing reply took 312 ms before incremental counting, 15.4 ms with counting alone and 0.59–0.83 ms across five runs with reuse of the plain row. This measures in-memory transcript updates only. It excludes provider transport, publication, persistence and screen rendering.
+
+The warm file search fixture ranks synthetic paths and keeps 20 matches. Across three queries with 12 samples each, median search time was 0.55–1.00 ms for 12,628 paths and 5.00–7.83 ms for 100,000 paths. These measurements exclude the initial Git listing, request delivery and display.
+
+```sh
+cargo test --locked --release -p inferay-server --lib -- benchmark_warm_file_search benchmark_concurrent_retention benchmark_growing_reply --ignored --nocapture --test-threads=1
+```
+
 ## Retained text and streaming benchmarks
 
-The same release harness uses two excluded warmups and 12 paired samples in alternating order. It compares repeated inline preparation with retained projection, sequential preparation of eight queued suffixes with their coalesced preparation,. The fixtures verify equivalent visible text or final transcript contents before timing.
+The same release harness uses two excluded warmups and 12 paired samples in alternating order. It compares repeated inline preparation with retained projection, sequential preparation of eight queued suffixes with their coalesced preparation. The fixtures verify equivalent visible text or final transcript contents before timing.
 
 | Workload | Before p50 / p95 | After p50 / p95 |
 |---|---|---|

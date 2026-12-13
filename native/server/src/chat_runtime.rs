@@ -563,9 +563,27 @@ impl ChatRuntime {
                 }
                 self.broadcast_queue(&input.pane_id).await;
             }
-            let agent_context_prefix = self
-                .create_agent_context_prefix(&session, &input.text)
-                .await;
+            let goal = (input.agent_kind == "codex")
+                .then(|| parse_goal_command(&input.text))
+                .flatten();
+            let checkpoint_cwd = session.lock().await.cwd.clone();
+            let checkpoint = || {
+                self.checkpoints.create_checkpoint(
+                    input.pane_id.clone(),
+                    &checkpoint_cwd,
+                    input.text.clone(),
+                )
+            };
+            let (agent_context_prefix, checkpoint_id) = tokio::join!(
+                self.create_agent_context_prefix(&session, &input.text),
+                async {
+                    if goal.is_none() {
+                        checkpoint().await.ok()
+                    } else {
+                        None
+                    }
+                }
+            );
 
             let display = input.display_text.as_deref().unwrap_or(&input.text);
             {
@@ -620,9 +638,8 @@ impl ChatRuntime {
                 .await;
             }
 
-            let prompt = if input.agent_kind == "codex"
-                && let Some(command) = parse_goal_command(&input.text)
-            {
+            let is_goal = goal.is_some();
+            let prompt = if let Some(command) = goal {
                 self.handle_goal_command(&session, command).await
             } else if input.agent_kind != "codex" {
                 Some(crate::agent_runner::claude_message(
@@ -638,12 +655,11 @@ impl ChatRuntime {
                     .filter(|prefix| !prefix.is_empty())
                     .collect::<Vec<_>>()
                     .join("\n\n");
-                let checkpoint_cwd = session.lock().await.cwd.clone();
-                let checkpoint_id = self
-                    .checkpoints
-                    .create_checkpoint(input.pane_id.clone(), &checkpoint_cwd, input.text.clone())
-                    .await
-                    .ok();
+                let checkpoint_id = if is_goal {
+                    checkpoint().await.ok()
+                } else {
+                    checkpoint_id
+                };
                 if let Some(id) = checkpoint_id.as_ref() {
                     self.emit(
                     &session,
@@ -958,6 +974,29 @@ impl ChatRuntime {
             }
         };
         tokio::join!(run, publish);
+    }
+
+    pub(crate) async fn history_page(
+        &self,
+        pane: &str,
+        client: ClientId,
+        request: &Value,
+    ) -> Option<Value> {
+        let session = self.session(pane).await?;
+        let state = session.lock().await;
+        if !state.clients.contains_key(&client) {
+            return None;
+        }
+        let buffer = &state.message_buffer;
+        let end = buffer
+            .messages()
+            .iter()
+            .position(|m| request["before"] == m.id)?;
+        let start = end.saturating_sub(200);
+        Some(
+            json!({"type":"chat:history","paneId":pane,"epoch":buffer.epoch(),
+            "before":request["before"],"start":start,"messages":&buffer.messages()[start..end]}),
+        )
     }
 
     pub async fn reconnect(&self, input: ReconnectInput<'_>) {

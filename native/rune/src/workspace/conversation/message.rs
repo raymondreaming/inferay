@@ -145,18 +145,27 @@ impl Workspace {
         } else if message.role == "user" {
             self.user_message(index, message_index, last_visible)
         } else {
-            let mut element = col().mb(ui(if last_visible { 0. } else { 8. })).child(
-                col().child(
-                    item.rich.render_in(
-                        &message.id,
-                        Ink::body()
-                            .line(CHAT_BODY * 1.6)
-                            .hex(crate::colors::INK_SECONDARY),
+            let mut element = col()
+                .mb(ui(if last_visible { 0. } else { 8. }))
+                .child(col().child(rune::memo(
+                    format!("answer-{index}-{}", message.id),
+                    (
+                        item.generation,
+                        crate::zoom::factor().to_bits(),
+                        crate::zoom::scale().to_bits(),
+                        self.font,
                     ),
-                ),
-            );
+                    || {
+                        item.rich.render_in(
+                            &message.id,
+                            Ink::body()
+                                .line(CHAT_BODY * 1.6)
+                                .hex(crate::colors::INK_SECONDARY),
+                        )
+                    },
+                )));
             if message.is_streaming != Some(true) && !message.content.trim().is_empty() {
-                let content = message.content.clone();
+                let content = item.message.clone();
                 element = element.child(
                     row()
                         .justify_end()
@@ -169,7 +178,7 @@ impl Workspace {
                                 .justify_center()
                                 .h(ui(24.))
                                 .px(ui(6.)),
-                            move || content.clone(),
+                            move || content.content.clone(),
                         )),
                 );
             }

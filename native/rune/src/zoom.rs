@@ -44,6 +44,10 @@ pub fn set_scale(scale: f32) {
     SCALE.set(scale.max(1.));
 }
 
+pub fn scale() -> f32 {
+    SCALE.get()
+}
+
 pub fn snap(value: f32) -> f32 {
     let scale = SCALE.get();
     (value * scale - 0.5).ceil().max(0.) / scale

@@ -27,39 +27,13 @@ impl Workspace {
     }
 
     pub(crate) fn chat_grid(&self) -> El {
-        let columns = self.visible_columns();
-        let layout = inferay_presentation::dock::project(&serde_json::json!({
-            "ids": self.pane_ids(), "columns":3, "visibleColumns":columns, "saved":self.projects[self.project].dock
-        }))
-        .unwrap_or_else(|_| serde_json::json!({"tree":serde_json::Value::Null,"canvas":{}}));
-        let dimensions = layout["canvas"]["minHeight"]
-            .as_str()
-            .unwrap_or("max(100%, 180px)");
-        let (percent, pixels) = dimensions
-            .trim_start_matches("max(")
-            .trim_end_matches(')')
-            .split_once(',')
-            .unwrap_or(("100%", "180px"));
-        let height = percent
-            .trim()
-            .trim_end_matches('%')
-            .parse::<f32>()
-            .unwrap_or(100.)
-            / 100.;
-        let min_height = pixels
-            .trim()
-            .trim_end_matches("px")
-            .parse::<f32>()
-            .unwrap_or(180.);
-        let width = layout["canvas"]["width"]
-            .as_str()
-            .unwrap_or("100%")
-            .trim_end_matches('%')
-            .parse::<f32>()
-            .unwrap_or(100.)
-            / 100.;
+        let (tree, width, height, min_height) = inferay_presentation::dock::native_grid(
+            self.pane_ids(),
+            self.chat_width,
+            &self.projects[self.project].dock,
+        );
         let viewport = rune::memo::layout_size("chat-grid").unwrap_or([0., 0.]);
-        let tree = layout["tree"].clone();
+        let tree = tree.map(Arc::new);
         col()
             .key("chat-grid")
             .grow(1.)
@@ -82,20 +56,30 @@ impl Workspace {
                         col()
                             .h((viewport[1] * height).max(ui(min_height)))
                             .w(viewport[0] * width)
-                            .child(self.dock_branch(&tree, &tree, vec![])),
+                            .child(
+                                tree.as_ref()
+                                    .map_or_else(el, |tree| self.dock_branch(tree, tree, vec![])),
+                            ),
                     ),
             )
     }
 
     fn dock_branch(
         &self,
-        tree: &serde_json::Value,
-        root: &serde_json::Value,
+        tree: &inferay_presentation::dock::Tree,
+        root: &Arc<inferay_presentation::dock::Tree>,
         path: Vec<&'static str>,
     ) -> El {
-        if tree["type"] == "split" {
-            let ratio = tree["ratio"].as_f64().unwrap_or(0.5) as f32;
-            let horizontal = tree["direction"] == "horizontal";
+        use inferay_presentation::dock::Tree;
+        if let Tree::Split {
+            ratio,
+            direction,
+            first,
+            second,
+        } = tree
+        {
+            let ratio = *ratio as f32;
+            let horizontal = direction == "horizontal";
             let key = format!("dock-split-{path:?}");
             let bounds = rune::memo::window_layout(&key).unwrap_or([0., 0., 1., 1.]);
             let mut first_path = path.clone();
@@ -119,7 +103,7 @@ impl Workspace {
                         Phase::Down => {
                             s.dock_resize = Some(DockResize {
                                 path: divider_path.clone(),
-                                tree: root_tree.clone(),
+                                tree: serde_json::to_value(root_tree.as_ref()).unwrap(),
                             });
                         }
                         Phase::Move => s.preview_dock_resize(ratio),
@@ -159,7 +143,7 @@ impl Workspace {
                         .min_w(0.)
                         .min_h(0.)
                         .clip_rounded(0.)
-                        .child(self.dock_branch(&tree["first"], root, first_path)),
+                        .child(self.dock_branch(first, root, first_path)),
                 )
                 .child(divider)
                 .child(
@@ -168,10 +152,13 @@ impl Workspace {
                         .min_w(0.)
                         .min_h(0.)
                         .clip_rounded(0.)
-                        .child(self.dock_branch(&tree["second"], root, second_path)),
+                        .child(self.dock_branch(second, root, second_path)),
                 );
         }
-        let id = tree["id"].as_str().unwrap_or_default();
+        let Tree::Panel { id } = tree else {
+            return el();
+        };
+        let id = id.as_str();
         if super::file_pane::is_file_pane(id) {
             return self
                 .files

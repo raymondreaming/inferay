@@ -525,7 +525,7 @@ struct BlockStart {
 /// Checkpoints retain parser budget as well as source offsets. Replaying a tail
 /// must have exactly the same delimiter-search budget as parsing the whole text.
 #[derive(Default)]
-pub(crate) struct IncrementalMarkdown {
+pub struct IncrementalMarkdown {
     text: String,
     starts: Vec<BlockStart>,
     lines: usize,

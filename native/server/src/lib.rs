@@ -2,6 +2,7 @@ mod agent_tools_mcp;
 use inferay_presentation::appearance::normalize_background_settings;
 mod connections;
 mod files;
+pub use files::invalidate_file_listing;
 mod link_metadata;
 mod local_video;
 mod mcp_connections;
@@ -77,7 +78,7 @@ pub use highlight::{
 };
 mod json_file;
 mod markdown;
-pub use markdown::{MdBlock, MdInlineToken, prepare as prepare_markdown};
+pub use markdown::{IncrementalMarkdown, MdBlock, MdInlineToken, prepare as prepare_markdown};
 mod markdown_stream;
 mod memory_store;
 mod native_app;
@@ -856,7 +857,38 @@ async fn patch_chat_queue(state: &ServerState, request: Request, pane_id: &str) 
 }
 
 async fn provider_configuration(state: &ServerState, request: Request) -> ApiResult {
-    save_provider_configuration(state, api_body(request).await?).await
+    let input: Value = api_body(request).await?;
+    if input["prepareSend"] != true {
+        return save_provider_configuration(state, input).await;
+    }
+    let id = input["paneId"]
+        .as_str()
+        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "Missing pane"))?;
+    let kind = input["agentKind"]
+        .as_str()
+        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "Missing provider"))?;
+    let pane = {
+        let store = state
+            .agent_state_store
+            .lock()
+            .expect("agent state lock poisoned");
+        let pane = store
+            .pane(id)?
+            .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Conversation no longer exists"))?;
+        if pane.agent_kind != kind {
+            store.apply_workspace_action(
+                &inferay_core::workspace_action::AgentWorkspaceAction::ChangePaneAgentKind {
+                    pane_id: id.to_owned(),
+                    agent_kind: serde_json::from_value(input["agentKind"].clone())
+                        .map_err(|e| api_error(StatusCode::BAD_REQUEST, e))?,
+                },
+                "codex",
+            )?;
+        }
+        pane
+    };
+    save_provider_configuration(state, input).await?;
+    Ok(json!({"cwd":pane.cwd,"referencePaths":pane.reference_paths}))
 }
 
 async fn save_provider_configuration(state: &ServerState, mut input: Value) -> ApiResult {
@@ -903,14 +935,14 @@ async fn save_provider_configuration(state: &ServerState, mut input: Value) -> A
         }
     }
     let resolved = json!(inferay_core::provider_config::resolve(&input));
-    storage
-        .update(
-            fields
-                .into_iter()
-                .map(|(field, key)| (key, Some(resolved[field].clone())))
-                .collect(),
-        )
-        .await?;
+    let changes = fields
+        .into_iter()
+        .filter(|(field, key)| entries.get(key) != Some(&resolved[*field]))
+        .map(|(field, key)| (key, Some(resolved[field].clone())))
+        .collect::<std::collections::BTreeMap<_, _>>();
+    if !changes.is_empty() {
+        storage.update(changes).await?;
+    }
     Ok(resolved)
 }
 
@@ -2858,6 +2890,15 @@ async fn handle_native_websocket_message(
                 .chat_runtime
                 .detach_client(client_id, Some(pane_id))
                 .await;
+        }
+        "chat:history" if !pane_id.is_empty() => {
+            if let Some(page) = state
+                .chat_runtime
+                .history_page(pane_id, client_id, message)
+                .await
+            {
+                send(page);
+            }
         }
         "chat:reconnect" if !pane_id.is_empty() => {
             let pane = state

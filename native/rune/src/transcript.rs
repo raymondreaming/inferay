@@ -6,6 +6,7 @@ use std::{collections::HashMap, sync::Arc};
 
 #[derive(Clone)]
 pub struct Row {
+    pub generation: u64,
     pub message: Arc<ChatTranscriptMessage>,
     pub rich: Arc<RichText>,
     pub progress: Option<Progress>,
@@ -71,16 +72,48 @@ pub struct PreparedTranscript {
     rows: Vec<Row>,
 }
 
+fn next_generation() -> u64 {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    GENERATION.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+}
+
 impl PreparedTranscript {
     pub fn prepare(
         start: usize,
         messages: impl IntoIterator<Item = Arc<ChatTranscriptMessage>>,
         theme: &str,
     ) -> Self {
-        let rows = messages
+        Self::prepare_stream(start, messages, theme, &mut Default::default(), None)
+    }
+
+    pub fn prepare_stream(
+        start: usize,
+        messages: impl IntoIterator<Item = Arc<ChatTranscriptMessage>>,
+        theme: &str,
+        stream: &mut crate::rich_text::StreamingText,
+        retained: Option<&mut Self>,
+    ) -> Self {
+        let prior = retained.as_deref().filter(|old| old.theme == theme);
+        let lookup = prior.filter(|_| start == 0).map(|old| {
+            old.rows
+                .iter()
+                .map(|row| (row.message.id.as_str(), row))
+                .collect::<HashMap<_, _>>()
+        });
+        let rows: Vec<_> = messages
             .into_iter()
-            .map(|message| {
-                let rich = Arc::new(RichText::message(&message, theme));
+            .enumerate()
+            .map(|(offset, message)| {
+                let old = lookup
+                    .as_ref()
+                    .and_then(|map| map.get(message.id.as_str()).copied())
+                    .or_else(|| {
+                        prior.and_then(|old| old.rows.get((start + offset).checked_sub(old.start)?))
+                    });
+                if let Some(row) = old.filter(|r| r.message == message) {
+                    return row.clone();
+                }
+                let rich = Arc::new(stream.prepare(&message, theme));
                 // Provider summary IDs survive saved history and reconnects. Ordinary
                 // Markdown headings and system/approval cards are not activity steps.
                 let progress = (message.role == "system"
@@ -95,12 +128,26 @@ impl PreparedTranscript {
                     }
                 });
                 Row {
+                    generation: next_generation(),
                     message,
                     rich,
                     progress,
                 }
             })
             .collect();
+        if let Some(old) = retained {
+            if old.theme != theme {
+                old.rows.clear();
+                old.start = start;
+                theme.clone_into(&mut old.theme);
+            }
+            if start < old.start {
+                old.rows.clear();
+                old.start = start;
+            }
+            old.rows.truncate(start - old.start);
+            old.rows.extend_from_slice(&rows);
+        }
         Self {
             start,
             theme: theme.into(),
@@ -110,6 +157,7 @@ impl PreparedTranscript {
 
     pub fn retheme(mut self, theme: &str) -> Self {
         for row in &mut self.rows {
+            row.generation = next_generation();
             row.rich = Arc::new(row.rich.retheme(theme));
             if let Some(body) = row
                 .progress
@@ -251,13 +299,40 @@ impl Transcript {
             start <= self.rows.len(),
             "transcript suffix requires its admitted prefix"
         );
+        let old = &self.rows[start..];
+        let prefix_preserved = old.len() <= prepared.rows.len()
+            && old
+                .iter()
+                .zip(&prepared.rows)
+                .all(|(a, b)| a.message.id == b.message.id);
+        let same_structure = prefix_preserved
+            && old.len() == prepared.rows.len()
+            && old.iter().zip(&prepared.rows).all(|(a, b)| {
+                a.message.role == b.message.role
+                    && a.hidden() == b.hidden()
+                    && a.ends_response() == b.ends_response()
+                    && a.has_card() == b.has_card()
+                    && a.progress.is_some() == b.progress.is_some()
+            });
         self.rows.truncate(start);
         self.rows.extend(prepared.rows);
         self.total = total.unwrap_or(self.rows.len());
-        self.steps.clear();
-        self.owners.clear();
+        if same_structure {
+            return;
+        }
+        if !prefix_preserved {
+            self.revision += 1;
+        }
+        // No group crosses a user message or a provider stop hook.
+        let boundary = self.rows[..start]
+            .iter()
+            .rposition(Row::ends_response)
+            .map_or(0, |i| i + 1);
+        self.steps
+            .truncate(self.steps.partition_point(|step| step.start < boundary));
+        self.owners.truncate(boundary);
         let mut owner: Option<usize> = None;
-        for (index, row) in self.rows.iter().enumerate() {
+        for (index, row) in self.rows.iter().enumerate().skip(boundary) {
             let hidden = row.hidden();
             if row.ends_response() {
                 owner = None;
@@ -279,10 +354,11 @@ impl Transcript {
             }
             self.owners.push(owner);
         }
-        self.connections = vec![(false, false); self.rows.len()];
+        self.connections.truncate(boundary);
+        self.connections.resize(self.rows.len(), (false, false));
         let mut previous_root: Option<usize> = None;
         let mut previous_child: Option<usize> = None;
-        for (index, row) in self.rows.iter().enumerate() {
+        for (index, row) in self.rows.iter().enumerate().skip(boundary) {
             if row.hidden() {
                 // A stop hook is a real turn boundary, even though it has no UI.
                 if row.ends_response() {
@@ -319,10 +395,14 @@ impl Transcript {
         // A response has one activity envelope. Its final assistant text is
         // outside the envelope; earlier commentary joins it only when more
         // work follows. User messages and provider stop hooks end the response.
-        self.activities.clear();
-        self.activity_owners = vec![None; self.rows.len()];
+        let prior = self
+            .activities
+            .partition_point(|activity| activity.start < boundary);
+        self.activities.truncate(prior);
+        self.activity_owners.truncate(boundary);
+        self.activity_owners.resize(self.rows.len(), None);
         self.current_activity = None;
-        for (index, row) in self.rows.iter().enumerate() {
+        for (index, row) in self.rows.iter().enumerate().skip(boundary) {
             if row.ends_response() {
                 self.current_activity = None;
             } else if !row.hidden()
@@ -343,7 +423,7 @@ impl Transcript {
                 }
             }
         }
-        for (owner, activity) in self.activities.iter().enumerate() {
+        for (owner, activity) in self.activities.iter().enumerate().skip(prior) {
             for index in activity.start..activity.end {
                 let row = &self.rows[index];
                 // Interactive cards and side questions stay outside any fold.
@@ -366,7 +446,6 @@ impl Transcript {
                 .any(|step| self.rows[step.start].message.id == *id)
         });
         self.last_visible = self.rows.iter().rposition(|row| !row.hidden());
-        self.revision += 1;
     }
 
     /// A theme job may finish after a streaming patch. Recolor only the exact
@@ -377,7 +456,6 @@ impl Transcript {
                 *current = recolored;
             }
         }
-        self.revision += 1;
     }
 }
 
@@ -390,6 +468,28 @@ mod tests {
         Arc::new(
             serde_json::from_value(json!({"id":id,"role":"assistant","content":content})).unwrap(),
         )
+    }
+
+    #[test]
+    fn content_only_updates_keep_keys_but_refresh_visible_text() {
+        let mut transcript = Transcript::new();
+        for (id, content, version) in [
+            ("a", "", 0),
+            ("a", "hi", 0),
+            ("a", "hi again", 0),
+            ("b", "new", 1),
+        ] {
+            transcript.publish(
+                PreparedTranscript::prepare(0, [message(id, content)], "vscode-black"),
+                None,
+            );
+            assert_eq!(transcript.revision(), version);
+            assert_eq!(
+                transcript.last_visible(),
+                (!content.is_empty()).then_some(0)
+            );
+            assert_eq!(transcript.rows()[0].message.content, content);
+        }
     }
 
     #[test]

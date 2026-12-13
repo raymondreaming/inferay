@@ -126,79 +126,148 @@ fn map_io_error(error: std::io::Error) -> ApiError {
     }
 }
 
-fn search_files_in_cwd(cwd: &Path, query: &str, limit: usize) -> Vec<ProjectFileEntry> {
-    let cwd_string = cwd.to_string_lossy().into_owned();
-    if let Ok(output) = std::process::Command::new("git")
-        .args(["-C"])
-        .arg(cwd)
-        .args(["ls-files", "-co", "--exclude-standard"])
-        .output()
-        && output.status.success()
-    {
-        let results = search_results(
-            String::from_utf8_lossy(&output.stdout)
-                .split('\n')
-                .map(str::to_owned),
-            &cwd_string,
-            query,
-            limit,
-        );
-        if !results.is_empty() || !query.is_empty() {
-            return results;
-        }
-    }
-    let paths = WalkDir::new(cwd)
-        .min_depth(1)
-        .max_depth(MAX_DIRECTORY_DEPTH + 1)
-        .into_iter()
-        .filter_entry(|entry| {
-            let name = entry.file_name().to_string_lossy();
-            !name.starts_with('.') && !matches!(name.as_ref(), "node_modules" | "build" | "dist")
-        })
-        .filter_map(Result::ok)
-        .filter(|entry| !entry.file_type().is_dir())
-        .map(|entry| {
-            entry
-                .path()
-                .strip_prefix(cwd)
-                .unwrap_or(entry.path())
-                .to_string_lossy()
-                .into_owned()
-        });
-    search_results(paths, &cwd_string, query, limit)
+type Listing = std::sync::Arc<std::sync::OnceLock<Vec<String>>>;
+static LISTINGS: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<PathBuf, (std::time::Instant, Listing)>>,
+> = std::sync::LazyLock::new(Default::default);
+
+pub fn invalidate_file_listing(root: &Path) {
+    LISTINGS.lock().unwrap().remove(root);
 }
 
-fn search_results(
-    paths: impl Iterator<Item = String>,
+fn search_files_in_cwd(
+    cwd: &Path,
+    query: &str,
+    limit: usize,
+    cancelled: impl Fn() -> bool,
+) -> Vec<ProjectFileEntry> {
+    let cwd_string = cwd.to_string_lossy();
+    // Concurrent requests for one repository share enumeration, never the query.
+    let listing = {
+        let mut entries = LISTINGS.lock().unwrap();
+        entries.retain(|_, (created, _)| created.elapsed().as_secs() < 15);
+        if entries.len() >= 16
+            && !entries.contains_key(cwd)
+            && let Some(oldest) = entries
+                .iter()
+                .min_by_key(|(_, v)| v.0)
+                .map(|(k, _)| k.clone())
+        {
+            entries.remove(&oldest);
+        }
+        entries
+            .entry(cwd.to_owned())
+            .or_insert_with(|| (std::time::Instant::now(), Default::default()))
+            .1
+            .clone()
+    };
+    let paths = listing.get_or_init(|| {
+        if let Ok(output) = inferay_native_diff::git_command()
+            .arg("-C")
+            .arg(cwd)
+            .args(["ls-files", "-z", "-co", "--exclude-standard"])
+            .output()
+            && output.status.success()
+            && !output.stdout.is_empty()
+        {
+            let mut seen = HashSet::new();
+            return String::from_utf8_lossy(&output.stdout)
+                .split_terminator('\0')
+                .filter(|path| seen.insert(*path))
+                .map(str::to_owned)
+                .collect();
+        }
+        let paths = WalkDir::new(cwd)
+            .min_depth(1)
+            .max_depth(MAX_DIRECTORY_DEPTH + 1)
+            .into_iter()
+            .filter_entry(|entry| {
+                let name = entry.file_name().to_string_lossy();
+                !name.starts_with('.')
+                    && !matches!(name.as_ref(), "node_modules" | "build" | "dist")
+            })
+            .filter_map(Result::ok)
+            .filter(|entry| !entry.file_type().is_dir())
+            .map(|entry| {
+                entry
+                    .path()
+                    .strip_prefix(cwd)
+                    .unwrap_or(entry.path())
+                    .to_string_lossy()
+                    .into_owned()
+            });
+        paths.collect()
+    });
+    search_results(
+        paths.iter().take_while(|_| !cancelled()),
+        &cwd_string,
+        query,
+        limit,
+    )
+}
+
+fn search_results<'a>(
+    paths: impl Iterator<Item = &'a String>,
     cwd: &str,
     query: &str,
     limit: usize,
 ) -> Vec<ProjectFileEntry> {
-    let mut seen = HashSet::new();
-    let matches = paths
-        .filter(|path| !path.is_empty() && seen.insert(path.clone()))
-        .filter_map(|path| {
-            score_path(query, &path).map(|(score, positions)| (score, positions, path))
-        });
-    let hits: Vec<_> = if query.trim().is_empty() {
-        matches.take(limit).collect()
-    } else {
-        let mut all: Vec<_> = matches.collect();
-        all.sort_by(|a, b| {
-            b.0.cmp(&a.0)
-                .then(a.2.len().cmp(&b.2.len()))
-                .then(a.2.cmp(&b.2))
-        });
-        all.truncate(limit);
-        all
-    };
+    let tokens: Vec<Vec<char>> = query
+        .split_whitespace()
+        .map(|word| word.chars().map(fold).collect())
+        .collect();
+    let mut chars = Vec::new();
+    let mut positions = Vec::new();
+    let mut hits = Vec::with_capacity(limit);
+    for path in paths {
+        if limit == 0 {
+            break;
+        }
+        if tokens.is_empty() {
+            hits.push((400, vec![], path));
+            if hits.len() == limit {
+                break;
+            }
+            continue;
+        }
+        chars.clear();
+        chars.extend(path.chars());
+        let name = chars.iter().rposition(|&c| c == '/').map_or(0, |i| i + 1);
+        let score = if let Some(score) = fuzzy(&tokens, &chars[name..], &mut positions) {
+            for pos in &mut positions {
+                *pos += name;
+            }
+            score + 400
+        } else if name > 0
+            && let Some(score) = fuzzy(&tokens, &chars, &mut positions)
+        {
+            score
+        } else {
+            continue;
+        };
+        let rank = (std::cmp::Reverse(score), path.len(), path);
+        if hits.len() == limit
+            && hits
+                .last()
+                .is_some_and(|(s, _, p): &(i64, Vec<usize>, &String)| {
+                    (std::cmp::Reverse(*s), p.len(), *p) <= rank
+                })
+        {
+            continue;
+        }
+        let index = hits.partition_point(|(s, _, p)| (std::cmp::Reverse(*s), p.len(), *p) < rank);
+        if hits.len() == limit {
+            hits.pop();
+        }
+        hits.insert(index, (score, positions.clone(), path));
+    }
     hits.into_iter()
         .map(|(score, positions, path)| ProjectFileEntry {
-            name: Path::new(&path)
+            name: Path::new(path)
                 .file_name()
                 .map(|name| name.to_string_lossy().into_owned())
                 .unwrap_or_else(|| path.clone()),
-            path,
+            path: path.clone(),
             is_dir: false,
             cwd: cwd.to_owned(),
             positions,
@@ -208,17 +277,21 @@ fn search_results(
 }
 
 fn fold(c: char) -> char {
-    c.to_lowercase().next().unwrap_or(c)
+    if c.is_ascii() {
+        c.to_ascii_lowercase()
+    } else {
+        c.to_lowercase().next().unwrap_or(c)
+    }
 }
 
 /// MonoCode's sequential fuzzy match: every query character in order, with
 /// bonuses for consecutive runs, word starts and camelCase humps, and a
 /// penalty for every character the query skipped.
-fn fuzzy_token(token: &[char], text: &[char]) -> Option<(i64, Vec<usize>)> {
-    let mut positions = Vec::with_capacity(token.len());
+fn fuzzy_token(token: &[char], text: &[char], positions: &mut Vec<usize>) -> Option<i64> {
+    let start = positions.len();
     let (mut score, mut run) = (0, 0);
     for (i, &c) in text.iter().enumerate() {
-        let Some(&wanted) = token.get(positions.len()) else {
+        let Some(&wanted) = token.get(positions.len() - start) else {
             break;
         };
         if fold(c) != wanted {
@@ -234,35 +307,19 @@ fn fuzzy_token(token: &[char], text: &[char]) -> Option<(i64, Vec<usize>)> {
         }
         positions.push(i);
     }
-    (positions.len() == token.len()).then(|| (score - (text.len() - token.len()) as i64, positions))
+    (positions.len() - start == token.len()).then(|| score - (text.len() - token.len()) as i64)
 }
 
 /// Every whitespace-separated query word must match on its own.
-fn fuzzy(query: &str, text: &[char]) -> Option<(i64, Vec<usize>)> {
-    let (mut score, mut positions) = (0, vec![]);
-    for token in query.split_whitespace() {
-        let token: Vec<char> = token.chars().map(fold).collect();
-        let (hit, at) = fuzzy_token(&token, text)?;
-        score += hit;
-        positions.extend(at);
+fn fuzzy(tokens: &[Vec<char>], text: &[char], positions: &mut Vec<usize>) -> Option<i64> {
+    positions.clear();
+    let mut score = 0;
+    for token in tokens {
+        score += fuzzy_token(token, text, positions)?;
     }
     positions.sort_unstable();
     positions.dedup();
-    Some((score, positions))
-}
-
-/// A match in the file name outranks one that needs the folders; positions
-/// index the characters of `path`.
-pub(super) fn score_path(query: &str, path: &str) -> Option<(i64, Vec<usize>)> {
-    let chars: Vec<char> = path.chars().collect();
-    let name = chars.iter().rposition(|&c| c == '/').map_or(0, |i| i + 1);
-    if let Some((score, positions)) = fuzzy(query, &chars[name..]) {
-        return Some((
-            score + 400,
-            positions.into_iter().map(|i| i + name).collect(),
-        ));
-    }
-    fuzzy(query, &chars)
+    Some(score)
 }
 
 const MAX_IMAGE_BYTES: u64 = 20 * 1024 * 1024;
@@ -548,9 +605,21 @@ pub(super) async fn search_project_files(
 ) -> Result<Vec<ProjectFileEntry>, ApiError> {
     let query = query.to_lowercase();
     let limit = limit.min(MAX_SEARCH_RESULTS);
-    tokio::task::spawn_blocking(move || search_files_in_cwd(&cwd, &query, limit))
+    static SEARCHES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(3);
+    let permit = SEARCHES
+        .acquire()
         .await
-        .map_err(|error| ApiError::from(error.to_string()))
+        .map_err(|e| ApiError::from(e.to_string()))?;
+    let (send, receive) = tokio::sync::oneshot::channel();
+    tokio::task::spawn_blocking(move || {
+        let _permit = permit;
+        if send.is_closed() {
+            return;
+        }
+        let hits = search_files_in_cwd(&cwd, &query, limit, || send.is_closed());
+        let _ = send.send(hits);
+    });
+    receive.await.map_err(|e| ApiError::from(e.to_string()))
 }
 
 /// Bound both the decoded bitmap and concurrent decoding, not just compressed bytes.
@@ -604,7 +673,7 @@ mod directory_tests {
             "qo/notes.txt",
         ]
         .map(str::to_owned);
-        let ranked = search_results(paths.clone().into_iter(), "/repo", "qopen", 10);
+        let ranked = search_results(paths.iter(), "/repo", "qopen", 10);
         let order: Vec<_> = ranked.iter().map(|entry| entry.path.as_str()).collect();
         assert_eq!(
             order,
@@ -616,14 +685,14 @@ mod directory_tests {
         );
         assert_eq!(ranked[1].positions, [14, 20, 21, 22, 23]);
         assert_eq!(
-            search_results(paths.clone().into_iter(), "/repo", "panel tsx", 10)[0].path,
+            search_results(paths.iter(), "/repo", "panel tsx", 10)[0].path,
             "src/quiet/OpenPanel.tsx"
         );
         // A folder-only match still counts, below any file-name match.
-        let folder = search_results(paths.clone().into_iter(), "/repo", "qonotes", 10);
+        let folder = search_results(paths.iter(), "/repo", "qonotes", 10);
         assert_eq!(folder[0].path, "qo/notes.txt");
         assert_eq!(folder[0].positions, [0, 1, 3, 4, 5, 6, 7]);
-        assert_eq!(search_results(paths.into_iter(), "/repo", "", 2).len(), 2);
+        assert_eq!(search_results(paths.iter(), "/repo", "", 2).len(), 2);
     }
 
     #[test]
@@ -708,4 +777,45 @@ mod directory_tests {
         );
         assert!(result.iter().all(|entry| entry.is_git_repo));
     }
+}
+
+#[test]
+#[ignore = "release workload for warm file search"]
+fn benchmark_warm_file_search() {
+    for count in [12_628, 100_000] {
+        let files = (0..count)
+            .map(|i| format!("apps/project-{i}/src/workspace/quick_open_{i}.rs"))
+            .collect::<Vec<_>>();
+        for query in ["qopen", "workspace", "nothing"] {
+            let mut samples = vec![];
+            for _ in 0..12 {
+                let start = std::time::Instant::now();
+                let results = search_results(files.iter(), "/repo", query, 20);
+                samples.push(start.elapsed());
+                assert_eq!(results.len(), if query == "nothing" { 0 } else { 20 });
+            }
+            samples.sort();
+            eprintln!(
+                "files={count} query={query} p50={:?} p95={:?}",
+                samples[6], samples[11]
+            );
+        }
+    }
+}
+
+#[test]
+fn file_listing_is_shared_until_invalidation() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("first.txt"), "").unwrap();
+    assert_eq!(
+        search_files_in_cwd(root.path(), "first", 10, || false).len(),
+        1
+    );
+    std::fs::write(root.path().join("second.txt"), "").unwrap();
+    assert!(search_files_in_cwd(root.path(), "second", 10, || false).is_empty());
+    invalidate_file_listing(root.path());
+    assert_eq!(
+        search_files_in_cwd(root.path(), "second", 10, || false).len(),
+        1
+    );
 }

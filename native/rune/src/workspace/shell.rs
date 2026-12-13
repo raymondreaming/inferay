@@ -18,6 +18,11 @@ pub(crate) fn view(s: &Workspace, cx: &mut Cx<Workspace>) -> El {
     cx.set_titlebar(rune::Titlebar::new(height).traffic_lights(16., (height - 14.) / 2.));
     s.root()
         .key("workspace-root")
+        .on_window_focus(|s: &mut Workspace, active, _| {
+            if active && !s.watched_roots.is_empty() {
+                s.reconcile_repositories.notify_one();
+            }
+        })
         .instant_changes()
         .hover_motion_within(rune::Anim::INSTANT, rune::Anim::INSTANT)
         .on_layout(|s: &mut Workspace, rect| {
@@ -325,7 +330,13 @@ impl Workspace {
                     .key("repository-toggle")
                     .label("Toggle repository panel")
                     .child(icon(&icons::GIT_BRANCH))
-                    .on_press(|s: &mut Workspace| s.repository = !s.repository),
+                    .on_press_tx(|s: &mut Workspace, tx| {
+                        if s.repository {
+                            s.close_graph();
+                        } else {
+                            s.show_graph(None, tx);
+                        }
+                    }),
             )
     }
 

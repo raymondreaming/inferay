@@ -1,7 +1,7 @@
 //! Live chat transport uses shared transcript admission and native task lifetimes.
 use super::*;
 use crate::backend::{Backend, RUNTIME};
-use futures_util::{SinkExt, StreamExt};
+use futures_util::{SinkExt, StreamExt, TryStreamExt};
 use inferay_core::chat_protocol::{ChatMessageBuffer, ChatTranscriptMessage};
 use inferay_presentation::transcript::{ChatReplica, TranscriptAdmission};
 use rune::Tx;
@@ -368,52 +368,33 @@ impl Workspace {
                 let message = if stop {
                     json!({"type":"chat:stop", "paneId":pane})
                 } else {
-                    let workspace: inferay_core::agent_state::Workspace = serde_json::from_value(
-                        backend
-                            .request(reqwest::Method::GET, "/api/agent/state", None)
-                            .await?,
-                    )?;
-                    let saved = workspace
-                        .pane(&pane)
-                        .ok_or_else(|| anyhow::anyhow!("This conversation no longer exists"))?;
-                    if saved.agent_kind != config.agent_kind.as_str() {
-                        let action = inferay_core::workspace_action::AgentWorkspaceAction::ChangePaneAgentKind {
-                            pane_id: pane.clone(),
-                            agent_kind: config.agent_kind.clone(),
-                        };
-                        backend
-                            .request(
-                                reqwest::Method::POST,
-                                "/api/agent/state/workspace-action",
-                                Some(json!({"action":action})),
-                            )
-                            .await?;
-                    }
                     let mut preferences = serde_json::to_value(&config)?;
                     preferences["paneId"] = pane.clone().into();
-                    backend
+                    preferences["prepareSend"] = true.into();
+                    let saved = backend
                         .request(
                             reqwest::Method::POST,
                             "/api/native/provider-config",
                             Some(preferences),
                         )
                         .await?;
-                    let mut uploaded = Vec::new();
-                    for path in images {
-                        uploaded.push(
+                    let uploaded: Vec<String> = futures_util::stream::iter(images)
+                        .map(|path| async {
                             backend.upload_image(path, "/api/upload-temp").await?["path"]
                                 .as_str()
-                                .ok_or_else(|| anyhow::anyhow!("Image upload returned no path"))?
-                                .to_owned(),
-                        );
-                    }
+                                .map(str::to_owned)
+                                .ok_or_else(|| anyhow::anyhow!("Image upload returned no path"))
+                        })
+                        .buffered(3)
+                        .try_collect()
+                        .await?;
                     let mut message = json!({"images":uploaded,"type":"chat:send", "paneId":pane, "text":text,
                         "agentKind":config.agent_kind, "model":config.model, "reasoningLevel":config.reasoning_level,
                         "account":config.account});
-                    if let Some(cwd) = &saved.cwd {
-                        message["cwd"] = cwd.clone().into();
+                    if let Some(cwd) = saved["cwd"].as_str() {
+                        message["cwd"] = cwd.into();
                     }
-                    message["referencePaths"] = serde_json::to_value(&saved.reference_paths)?;
+                    message["referencePaths"] = saved["referencePaths"].clone();
                     message
                 };
                 let (completed, result) = tokio::sync::oneshot::channel();
@@ -478,7 +459,7 @@ impl Workspace {
         let backend = self.backend.clone();
         let profile = self.profile.clone();
         let (updates, mut incoming) = tokio::sync::mpsc::channel(UPDATE_CAPACITY);
-        let window_limit = chat.transcript.rows().len().max(200);
+        let mut window_limit = chat.transcript.rows().len().max(200);
         RUNTIME.spawn(async move {
             let mut replica = ChatReplica::window(window_limit);
             let mut buffer = ChatMessageBuffer::default();
@@ -530,11 +511,17 @@ impl Workspace {
                                 }
                                 continue;
                             }
+                            TranscriptAdmission::Prepend => {
+                                let messages = event["messages"].as_array().cloned().unwrap_or_default();
+                                window_limit = buffer.messages().len()+messages.len();
+                                Some((0..0,messages))
+                            },
                             TranscriptAdmission::Sync { .. } => Some((
                                 0..buffer.messages().len(),
                                 event["messages"].as_array().cloned().unwrap_or_default(),
                             )),
-                            TranscriptAdmission::Patch { start, delete_count } => {
+                            TranscriptAdmission::Patch { evict, start, delete_count } => {
+                                if evict > 0 { buffer.evict_replica_prefix(evict); }
                                 let mut messages = Vec::new();
                                 for (offset, change) in event["transcriptUpdate"]["messages"]
                                     .as_array()
@@ -674,12 +661,14 @@ impl Workspace {
                 }
             }
         });
+        let mut retained = chat.transcript.snapshot();
+        retained.theme = self.syntax_theme.clone();
         let task = crate::task::guarded(move |alive| async move {
+            let mut stream = crate::rich_text::StreamingText::default();
             while let Some(mut update) = incoming.recv().await {
-                // Every update the view takes rebuilds and lays out the whole
-                // window, so a streaming chat delivers at most one per 50 ms:
-                // everything that arrived meanwhile is merged into it.
-                let paced = tokio::time::Instant::now() + std::time::Duration::from_millis(50);
+                // Coalesce at frame cadence. Keep just one publication in flight
+                // so a busy window never builds up a queue of stale frames.
+                let paced = tokio::time::Instant::now() + std::time::Duration::from_millis(16);
                 while let Ok(next) = incoming.try_recv() {
                     update.merge(next);
                 }
@@ -693,17 +682,23 @@ impl Workspace {
                     None => None,
                     Some((start, messages)) => {
                         let theme = crate::syntax::current_theme();
-                        let Ok(mut prepared) = tokio::task::spawn_blocking(move || {
-                            PreparedTranscript::prepare(
-                                start,
-                                messages.into_iter().map(std::sync::Arc::new),
-                                &theme,
-                            )
-                        })
-                        .await
+                        let Ok((mut prepared, next_stream, next_retained)) =
+                            tokio::task::spawn_blocking(move || {
+                                let result = PreparedTranscript::prepare_stream(
+                                    start,
+                                    messages.into_iter().map(std::sync::Arc::new),
+                                    &theme,
+                                    &mut stream,
+                                    Some(&mut retained),
+                                );
+                                (result, stream, retained)
+                            })
+                            .await
                         else {
                             return;
                         };
+                        stream = next_stream;
+                        retained = next_retained;
                         loop {
                             let theme = crate::syntax::current_theme();
                             if theme == prepared.theme {
@@ -720,17 +715,34 @@ impl Workspace {
                     }
                 };
                 let gate = alive.clone();
-                crate::task::update(move |view, _| {
+                let (published, ack) = tokio::sync::oneshot::channel();
+                crate::task::update_if(move |view, _| {
                     if !gate.load(std::sync::atomic::Ordering::Acquire) {
-                        return;
+                        return false;
                     }
+                    let chat = &view.conversations[index];
+                    let visible = chat.project == view.project
+                        && !view.settings
+                        && !(view.repository && view.repository_expanded)
+                        && view.project_pages.page.is_none()
+                        && !view.project_picker;
+                    let was_working = chat.run.is_working();
+                    let attention =
+                        update.requests.is_some() || update.notice.is_some() || update.terminal;
                     view.apply_live_update(index, update);
                     if let Some(prepared) = prepared {
                         view.conversations[index]
                             .transcript
                             .publish(prepared, total);
                     }
+                    let _ = published.send(());
+                    visible
+                        || attention
+                        || was_working != view.conversations[index].run.is_working()
                 });
+                if ack.await.is_err() {
+                    return;
+                }
                 tokio::time::sleep_until(paced).await;
             }
         });

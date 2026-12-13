@@ -170,6 +170,8 @@ pub struct Workspace {
     pub(crate) repository_resize: Option<f32>,
     pub(crate) repository_edit_task: Option<Task>,
     pub(crate) repository_stats_task: Option<Task>,
+    watched_roots: Vec<String>,
+    reconcile_repositories: Arc<tokio::sync::Notify>,
     pub(crate) repository_fetch_task: Option<Task>,
     pub(crate) repository_stats: HashMap<String, inferay_core::repository::GitChangeSummary>,
     pub(crate) font: &'static str,
@@ -201,20 +203,19 @@ impl Workspace {
         let backend = view.backend.clone();
         view.load_task = Some(crate::task::spawn(
             async move {
-                if profile.join("agent-state.json").is_file() {
-                    return crate::session::load(&profile);
+                if !profile.join("agent-state.json").is_file() {
+                    let backend = backend
+                        .get_or_try_init(|| Backend::connect(profile.clone()))
+                        .await?;
+                    backend
+                        .request(
+                            reqwest::Method::POST,
+                            "/api/agent/state/initialize",
+                            Some(serde_json::json!({})),
+                        )
+                        .await?;
                 }
-                let backend = backend
-                    .get_or_try_init(|| Backend::connect(profile.clone()))
-                    .await?;
-                backend
-                    .request(
-                        reqwest::Method::POST,
-                        "/api/agent/state/initialize",
-                        Some(serde_json::json!({})),
-                    )
-                    .await?;
-                crate::session::load(&profile)
+                tokio::task::spawn_blocking(move || crate::session::load(&profile)).await?
             },
             |view: &mut Workspace, result, tx| {
                 view.restored = true;
@@ -302,6 +303,8 @@ impl Workspace {
             repository_resize: None,
             repository_edit_task: None,
             repository_stats_task: None,
+            watched_roots: vec![],
+            reconcile_repositories: Default::default(),
             repository_fetch_task: None,
             repository_stats: Default::default(),
             font: "System Font",
@@ -498,24 +501,30 @@ impl Workspace {
                     .map(|(_, path)| path.clone())
             })
         {
-            self.open_repository(path);
+            if self.repository {
+                self.open_repository(path);
+            } else {
+                self.projects[index].selected_repository = Some(path.clone());
+                self.repository_view = Some(path);
+            }
         }
         self.refresh_repository_stats();
         self.quick_open = None;
-        self.load_files();
-        let indices: Vec<_> = self
+        let mut indices: Vec<_> = self
             .conversations
             .iter()
             .enumerate()
             .filter(|(_, c)| !c.closed && c.project == index)
             .map(|(i, _)| i)
             .collect();
+        indices.sort_by_key(|i| *i != self.selected);
         for i in indices {
             self.track_draft(i, false);
             if !self.conversations[i].loaded && !self.conversations[i].loading {
                 self.load_chat(i, 200, tx);
             }
         }
+        self.load_files();
     }
 
     pub(crate) fn refresh_repository_stats(&mut self) {
@@ -574,38 +583,109 @@ impl Workspace {
             .collect::<Vec<_>>();
         paths.sort();
         paths.dedup();
-        self.repository_stats_task = Some(crate::task::guarded(move |stats_alive| async move {
-            while stats_alive.load(std::sync::atomic::Ordering::Acquire) {
-                let paths = paths.clone();
-                let Ok(stats) = tokio::task::spawn_blocking(move || {
-                    paths
-                        .into_iter()
-                        .filter_map(|path| {
-                            inferay_native_diff::get_git_change_summary(&path)
-                                .map(|summary| (path, summary))
-                        })
-                        .collect::<HashMap<_, _>>()
-                })
-                .await
-                else {
-                    return;
-                };
-                if !stats_alive.load(std::sync::atomic::Ordering::Acquire) {
-                    return;
-                }
-                crate::task::update(move |s, _| {
-                    if s.repository_stats != stats {
-                        s.repository_stats = stats;
-                    }
-                    if s.repository
-                        && !s.settings
-                        && let Some(path) = s.repository_view.clone()
-                        && let Some(view) = s.repository_views.get_mut(&path)
-                    {
-                        view.refresh();
-                    }
+        if self.repository_stats_task.is_some() && paths == self.watched_roots {
+            return;
+        }
+        self.watched_roots.clone_from(&paths);
+        self.repository_stats.retain(|path, _| paths.contains(path));
+        let activated = self.reconcile_repositories.clone();
+        self.repository_stats_task = Some(crate::task::guarded(move |alive| async move {
+            use notify::Watcher;
+            use std::time::Duration;
+            if paths.is_empty() {
+                return;
+            }
+            let roots = paths.clone();
+            let dirty = Arc::new(std::sync::Mutex::new(HashSet::<String>::new()));
+            let changes = dirty.clone();
+            let (send, mut events) = tokio::sync::mpsc::channel(1);
+            let Ok((_watcher, interval)) = tokio::task::spawn_blocking(move || {
+                let watched = roots.clone();
+                let mut watcher =
+                    notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+                        if event.as_ref().is_ok_and(|e| e.kind.is_access()) {
+                            return;
+                        }
+                        let mut pending = changes.lock().unwrap();
+                        for root in &watched {
+                            if event.as_ref().map_or(true, |e| {
+                                e.need_rescan() || e.paths.iter().any(|file| file.starts_with(root))
+                            }) {
+                                pending.insert(root.clone());
+                            }
+                        }
+                        if !pending.is_empty() {
+                            let _ = send.try_send(());
+                        }
+                    })
+                    .ok();
+                let complete = watcher.as_mut().is_some_and(|w| {
+                    roots.iter().all(|root| {
+                        w.watch(std::path::Path::new(root), notify::RecursiveMode::Recursive)
+                            .is_ok()
+                    })
                 });
-                tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                (watcher, Duration::from_secs(if complete { 90 } else { 5 }))
+            })
+            .await
+            else {
+                return;
+            };
+            let mut pending = paths.clone();
+            let mut reconcile = tokio::time::Instant::now() + interval;
+            loop {
+                for path in pending.drain(..) {
+                    if !alive.load(std::sync::atomic::Ordering::Acquire) {
+                        return;
+                    }
+                    let root = path.clone();
+                    let Ok(status) = tokio::task::spawn_blocking(move || {
+                        inferay_native_diff::get_git_status(&root)
+                    })
+                    .await
+                    else {
+                        return;
+                    };
+                    let gate = alive.clone();
+                    crate::task::update_if(move |s, _| {
+                        if !gate.load(std::sync::atomic::Ordering::Acquire) {
+                            return false;
+                        }
+                        let summary = status.as_ref().map(|v| v.change_summary());
+                        let changed = s.repository_stats.get(&path) != summary.as_ref();
+                        if let Some(summary) = summary {
+                            s.repository_stats.insert(path.clone(), summary);
+                        } else {
+                            s.repository_stats.remove(&path);
+                        }
+                        if s.repository
+                            && !s.settings
+                            && s.repository_view.as_ref() == Some(&path)
+                            && let Some(view) = s.repository_views.get_mut(&path)
+                        {
+                            view.refresh_with_status(status);
+                            return true;
+                        }
+                        changed
+                    });
+                }
+                tokio::select! {
+                    Some(()) = events.recv() => {
+                        tokio::time::sleep(Duration::from_millis(180)).await;
+                        pending.extend(dirty.lock().unwrap().drain());
+                        for path in &pending {
+                            inferay_server::invalidate_file_listing(std::path::Path::new(path));
+                        }
+                    }
+                    _ = activated.notified() => {
+                        pending.clone_from(&paths);
+                        reconcile = tokio::time::Instant::now() + interval;
+                    }
+                    _ = tokio::time::sleep_until(reconcile) => {
+                        pending.clone_from(&paths);
+                        reconcile = tokio::time::Instant::now() + interval;
+                    }
+                }
             }
         }));
     }
@@ -657,6 +737,7 @@ impl Workspace {
             self.repository_view = None;
             self.repository = false;
         }
+        self.refresh_repository_stats();
         self.persist_workspace_preferences(None);
     }
 
@@ -671,6 +752,7 @@ impl Workspace {
             self.repository = true;
             self.open_repository(path);
         }
+        self.refresh_repository_stats();
         self.persist_workspace_preferences(None);
     }
 
@@ -1230,11 +1312,13 @@ impl Workspace {
         if !self.any_chat_running() {
             return false;
         }
-        tx.wake_after(std::time::Duration::from_millis(250));
-        let second = std::time::SystemTime::now()
+        let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_secs();
+            .unwrap_or_default();
+        tx.wake_after(std::time::Duration::from_millis(
+            1000 - u64::from(now.subsec_millis()),
+        ));
+        let second = now.as_secs();
         if second == self.activity_second {
             return false;
         }

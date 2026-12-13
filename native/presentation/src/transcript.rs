@@ -17,7 +17,9 @@ pub enum TranscriptAdmission {
         start: usize,
         delete_count: usize,
     },
+    Prepend,
     Patch {
+        evict: usize,
         start: usize,
         delete_count: usize,
     },
@@ -157,6 +159,28 @@ impl ChatReplica {
         TranscriptAdmission::Resync { reconnect }
     }
     fn admit(&mut self, message: &Value) -> TranscriptAdmission {
+        if message["type"] == "chat:history" {
+            let rows = array(&message["messages"]);
+            if message["epoch"] != self.epoch
+                || self
+                    .messages
+                    .first()
+                    .is_none_or(|id| message["before"] != *id)
+                || rows.is_empty()
+                || rows.len() > self.offset
+                || message["start"] != self.offset - rows.len()
+                || rows
+                    .iter()
+                    .any(|m| !valid_message(m) || !m["content"].is_string())
+            {
+                return TranscriptAdmission::Ignore;
+            }
+            self.offset -= rows.len();
+            self.messages
+                .splice(0..0, rows.iter().map(|m| string(&m["id"]).to_owned()));
+            self.limit = Some(self.messages.len().max(200));
+            return TranscriptAdmission::Prepend;
+        }
         if message["type"] == "chat:sync" && message["modelVersion"] == 1 {
             let Some(revision) = valid_integer(&message["revision"]) else {
                 return self.resync();
@@ -208,7 +232,17 @@ impl ChatReplica {
         ) else {
             return self.resync();
         };
-        if update["version"] != 1
+        let evict = match (update["version"].as_u64(), update.get("evict")) {
+            (Some(1), None) => 0,
+            (Some(2), Some(n)) if update["reset"] == false => {
+                let Some(n) = valid_integer(n).and_then(|n| usize::try_from(n).ok()) else {
+                    return self.resync();
+                };
+                n
+            }
+            _ => return self.resync(),
+        };
+        if evict > self.total()
             || !update["messages"].is_array()
             || (self.revision.is_some() && self.epoch != update["epoch"])
         {
@@ -218,11 +252,13 @@ impl ChatReplica {
             return TranscriptAdmission::Ignore;
         }
         let reset = update["reset"] == true;
+        let offset = self.offset.saturating_sub(evict);
+        let evict = evict.saturating_sub(self.offset);
         // Prefix eviction or edits outside the loaded window require a fresh
         // bounded snapshot. Never apply global positions as local positions.
         let start = if reset {
             start
-        } else if let Some(start) = start.checked_sub(self.offset) {
+        } else if let Some(start) = start.checked_sub(offset) {
             start
         } else {
             return self.resync();
@@ -235,7 +271,7 @@ impl ChatReplica {
         let before = if reset {
             &[][..]
         } else {
-            self.messages.as_slice()
+            &self.messages[evict..]
         };
         if start > before.len() || (!reset && delete > before.len() - start) {
             return self.resync();
@@ -266,11 +302,14 @@ impl ChatReplica {
             self.offset = 0;
             self.messages = inserted;
         } else {
+            self.offset = offset;
+            self.messages.drain(..evict);
             self.messages.splice(start..start + delete, inserted);
         }
         self.revision = Some(revision);
         self.epoch = update["epoch"].clone();
         TranscriptAdmission::Patch {
+            evict,
             start,
             delete_count,
         }
@@ -281,6 +320,36 @@ impl ChatReplica {
 mod reconnect_tests {
     use super::*;
     use TranscriptAdmission::*;
+
+    #[test]
+    fn prefix_eviction_and_history_keep_the_live_revision() {
+        let mut r = ChatReplica::window(200);
+        let row = |id| json!({"id":id,"role":"assistant","content":"ok"});
+        assert!(matches!(r.admit(&json!({"type":"chat:sync","modelVersion":1,"epoch":"e","revision":1,"start":2,"messages":[row("c")]})), Sync {..}));
+        let append = |rev, start, id| json!({"transcriptUpdate":{"version":2,"epoch":"e","revision":rev,"baseRevision":rev-1,"reset":false,"evict":1,"start":start,"deleteCount":0,"messages":[{"message":row(id)}]}});
+        assert!(matches!(
+            r.admit(&append(2, 2, "d")),
+            Patch {
+                evict: 0,
+                start: 1,
+                ..
+            }
+        ));
+        let page =
+            json!({"type":"chat:history","before":"c","epoch":"e","start":0,"messages":[row("b")]});
+        assert!(matches!(r.admit(&page), Prepend));
+        assert!(matches!(r.admit(&page), Ignore));
+        assert!(matches!(
+            r.admit(&append(3, 2, "e")),
+            Patch {
+                evict: 1,
+                start: 2,
+                ..
+            }
+        ));
+        assert_eq!(r.messages, ["c", "d", "e"]);
+        assert_eq!(r.total(), 3);
+    }
 
     #[test]
     fn recent_window_translates_positions_and_resyncs_on_prefix_eviction() {
@@ -297,6 +366,7 @@ mod reconnect_tests {
         assert!(matches!(
             replica.event(&patch, "p", &status).unwrap().admission,
             Patch {
+                evict: 0,
                 start: 0,
                 delete_count: 1
             }
@@ -405,6 +475,7 @@ mod reconnect_tests {
         assert!(matches!(
             replica.admit(&update),
             Patch {
+                evict: 0,
                 start: 0,
                 delete_count: 1
             }

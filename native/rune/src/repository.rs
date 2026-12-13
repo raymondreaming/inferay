@@ -287,6 +287,13 @@ impl RepositoryView {
     }
 
     pub fn refresh(&mut self) {
+        self.refresh_with_status(None);
+    }
+
+    pub(crate) fn refresh_with_status(
+        &mut self,
+        status: Option<inferay_native_diff::GitStatusResult>,
+    ) {
         if self.loading || self.mutating {
             return;
         }
@@ -303,7 +310,7 @@ impl RepositoryView {
                 let started = std::time::Instant::now();
                 let missing = std::fs::metadata(&cwd)
                     .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound);
-                let input = inferay_native_diff::prepare_git_graph(&cwd);
+                let input = inferay_native_diff::prepare_git_graph_with_status(&cwd, status.as_ref());
                 let key = {
                     use std::hash::{Hash, Hasher};
                     let mut hasher = std::hash::DefaultHasher::new();

@@ -293,3 +293,23 @@ fn long_lines_scroll_sideways_instead_of_being_cut_off() {
         "the code is wider than its pane: {code:?} {pane:?}"
     );
 }
+
+#[test]
+fn external_file_changes_refresh_status_without_reopening_the_repository() {
+    let _serial = serial();
+    let repo = repository();
+    let path = repo
+        .path()
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy()
+        .into_owned();
+    let mut view = Workspace::empty();
+    view.projects[0].repositories = vec![("test".into(), path.clone())];
+    view.refresh_repository_stats();
+    let mut rt = crate::task::testing::runtime(view);
+    run_until(&mut rt, |s| s.repository_stats.contains_key(&path));
+    let before = rt.state.repository_stats[&path].files;
+    std::fs::write(repo.path().join("added.txt"), "file").unwrap();
+    run_until(&mut rt, |s| s.repository_stats[&path].files == before + 1);
+}

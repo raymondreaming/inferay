@@ -12,7 +12,7 @@ use std::borrow::Cow;
 const PREFIX: &str = "file:";
 
 pub(crate) struct FileText {
-    lines: Vec<String>,
+    lines: Arc<[String]>,
     styles: Vec<LineStyles>,
 }
 
@@ -172,19 +172,33 @@ impl Workspace {
                         .split('\n')
                         .map(|line| line.strip_suffix('\r').unwrap_or(line))
                         .collect();
-                    let styles = crate::syntax::line_highlights(&lines, &path, &theme);
                     Ok(Arc::new(FileText {
                         lines: lines.into_iter().map(str::to_owned).collect(),
-                        styles,
+                        styles: vec![],
                     }))
                 },
                 move |s: &mut Workspace, result, _| {
-                    // Panes may have closed or moved while the file was read.
-                    let file = s.files.get_mut(index).filter(|file| file.id() == id);
-                    if let Some(file) = file {
-                        file.task = None;
-                        file.text = Some(result);
-                    }
+                    let Some(file) = s.files.get_mut(index).filter(|f| f.id() == id) else {
+                        return;
+                    };
+                    file.task = None;
+                    file.text = Some(result);
+                    let Some(Ok(plain)) = &file.text else { return };
+                    let lines = plain.lines.clone();
+                    let path = file.path.clone();
+                    file.task = Some(crate::task::background(
+                        move || {
+                            let refs = lines.iter().map(String::as_str).collect::<Vec<_>>();
+                            let styles = crate::syntax::line_highlights(&refs, &path, &theme);
+                            Arc::new(FileText { lines, styles })
+                        },
+                        move |s, colored, _| {
+                            if let Some(file) = s.files.get_mut(index).filter(|f| f.id() == id) {
+                                file.text = Some(Ok(colored));
+                                file.task = None;
+                            }
+                        },
+                    ));
                 },
             ));
         }
@@ -297,7 +311,8 @@ impl Workspace {
                                                             ink,
                                                         ))
                                                 },
-                                            ),
+                                            )
+                                            .virtual_rows_version(0),
                                     ),
                             ),
                     )

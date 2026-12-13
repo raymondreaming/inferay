@@ -35,6 +35,7 @@ iana-time-zone = "0.1"
 chrono = "0.4"
 
 skrifa = "0.50.0"
+notify = "8"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2-core-text = { version = "0.3.2", default-features = false, features = ["std", "CTFont"] }
