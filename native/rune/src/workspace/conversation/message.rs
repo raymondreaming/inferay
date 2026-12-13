@@ -142,12 +142,12 @@ impl Workspace {
                     &message.id,
                     Ink::new(CHAT_SMALL).hex(crate::colors::INK_MUTED),
                 ))
-        } else if message.role == "user" {
-            self.user_message(index, message_index, last_visible)
         } else {
-            let mut element = col()
-                .mb(ui(if last_visible { 0. } else { 8. }))
-                .child(col().child(rune::memo(
+            let user = message.role == "user";
+            let body = if user {
+                self.user_message(index, message_index)
+            } else {
+                col().child(rune::memo(
                     format!("answer-{index}-{}", message.id),
                     (
                         item.generation,
@@ -163,7 +163,9 @@ impl Workspace {
                                 .hex(crate::colors::INK_SECONDARY),
                         )
                     },
-                )));
+                ))
+            };
+            let mut element = col().mb(ui(if last_visible { 0. } else { 8. })).child(body);
             if message.is_streaming != Some(true) && !message.content.trim().is_empty() {
                 let content = item.message.clone();
                 element = element.child(
@@ -173,7 +175,11 @@ impl Workspace {
                         .child(crate::copy_button::copy_button(
                             format!("copy-{}", message.id),
                             button("")
-                                .label("Copy response")
+                                .label(if user {
+                                    "Copy message"
+                                } else {
+                                    "Copy response"
+                                })
                                 .w(ui(24.))
                                 .justify_center()
                                 .h(ui(24.))
@@ -327,7 +333,7 @@ impl Workspace {
         element
     }
 
-    fn user_message(&self, index: usize, message_index: usize, last: bool) -> El {
+    fn user_message(&self, index: usize, message_index: usize) -> El {
         let row_data = &self.conversations[index].transcript.rows()[message_index];
         let message = &row_data.message;
         let images = message.images.as_deref().unwrap_or_default();
@@ -372,7 +378,6 @@ impl Workspace {
         row()
             .key(format!("user-row-{}", message.id))
             .justify_end()
-            .mb(ui(if last { 0. } else { 8. }))
             .child(el().w_frac(0.15))
             .child(bubble)
     }

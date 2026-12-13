@@ -110,6 +110,33 @@ fn attachment_photos() -> (tempfile::TempDir, Vec<std::path::PathBuf>) {
 }
 
 #[test]
+fn sent_messages_copy_original_text_independently_of_replies() {
+    let _serial = serial();
+    let mut state = workspace();
+    let prompt = "**Café** 🌳\nSecond line";
+    publish(
+        &mut state,
+        &messages([
+            json!({"id":"prompt", "role":"user", "content":prompt}),
+            json!({"id":"reply", "role":"assistant", "content":"Answer"}),
+        ]),
+    );
+    let mut rt = runtime(state, (900., 700.));
+    let clipboard = rune::clipboard::memory();
+    rt.use_clipboard(&clipboard);
+    for (key, expected) in [("copy-prompt", prompt), ("copy-reply", "Answer")] {
+        let (x, y) = rt.find(key).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+        assert_eq!(
+            clipboard.text().as_deref().map(String::as_str),
+            Some(expected)
+        );
+    }
+}
+
+#[test]
 fn sent_photos_reserve_space_above_text_before_and_after_loading() {
     let _serial = serial();
     let (_directory, photos) = attachment_photos();
