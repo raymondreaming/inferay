@@ -179,6 +179,7 @@ pub(super) async fn run_afk(
         Ok::<_, String>((session_id, prompt))
     }
     .await;
+    let mut saw_delta = false;
     let mut completed = false;
     match startup {
         Err(error) => emit_error(context, error),
@@ -247,7 +248,10 @@ pub(super) async fn run_afk(
                         let params = &message["params"];
                         match (message["method"].as_str(), message.get("id")) {
                             (Some("session/update"), None) if params["sessionId"] == session_id.as_str() => {
-                                handle.mark("firstDelta");
+                                if !saw_delta {
+                                    saw_delta = true;
+                                    handle.mark("firstDelta");
+                                }
                                 state.handle_update(context, &params["update"]);
                                 flush_emissions(context, emissions).await;
                                 if params["update"]["sessionUpdate"] == "tool_call_update"

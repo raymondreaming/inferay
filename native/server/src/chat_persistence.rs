@@ -1114,3 +1114,21 @@ mod tests {
         );
     }
 }
+
+#[test]
+#[ignore = "release timing for growing replies"]
+fn benchmark_growing_reply() {
+    let mut buffer = inferay_core::chat_protocol::ChatMessageBuffer::default();
+    buffer.apply_event(
+        &serde_json::json!({"type":"content_block_start","content_block":{"type":"text"}}),
+    );
+    let text = "Hello 🌳 ";
+    let event =
+        serde_json::json!({"type":"content_block_delta","delta":{"type":"text_delta","text":text}});
+    let started = std::time::Instant::now();
+    for _ in 0..10000 {
+        buffer.apply_event(&event);
+    }
+    eprintln!("10k reply fragments {:?}", started.elapsed());
+    assert_eq!(buffer.messages()[0].content, text.repeat(10000));
+}

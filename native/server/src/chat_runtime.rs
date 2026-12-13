@@ -1677,6 +1677,14 @@ impl ChatRuntime {
                 )
                 .await;
             }
+            ProtocolEmission::TextDelta { text, .. } => {
+                let pane_id = {
+                    let mut state = session.lock().await;
+                    state.message_buffer.append_reply(&text);
+                    state.pane_id.clone()
+                };
+                self.emit(session, json!({"type":"chat:event","paneId":pane_id,"event":{"type":"content_block_delta"}})).await;
+            }
             ProtocolEmission::Chat(event) => self.emit_chat_event(session, event).await,
             ProtocolEmission::UserInputAcknowledged { text } => {
                 self.acknowledge_pending_steer(session, &text).await;

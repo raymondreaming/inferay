@@ -394,9 +394,7 @@ async fn child_and_stale_turns_cannot_complete_or_contaminate_the_root_turn() {
             }
         );
         while let Ok(emission) = rx.try_recv() {
-            if let ProtocolEmission::Chat(event) = emission.0 {
-                assert!(!event.to_string().contains("child output"));
-            }
+            assert!(!format!("{:?}", emission.0).contains("child output"));
         }
         assert!(handle.pid().is_none());
     }
@@ -746,17 +744,20 @@ print(json.dumps({'type':'result','result':'finished'}),flush=True)
         |emission| {
             let count = count.clone();
             async move {
-                if let ProtocolEmission::Chat(event) = emission
-                    && event["type"] == "content_block_delta"
+                if let ProtocolEmission::TextDelta {
+                    index: Some(0),
+                    mut text,
+                } = emission
                 {
-                    let text = event["delta"]["text"].as_str().unwrap();
-                    let (index, body) = text.split_once(':').unwrap();
-                    assert_eq!(
-                        index.parse::<usize>().unwrap(),
-                        count.fetch_add(1, Ordering::Relaxed)
-                    );
-                    assert_eq!(body.len(), 16384);
-                    assert!(body.bytes().all(|b| b == b'x'));
+                    while !text.is_empty() {
+                        let (index, body) = text.split_once(':').unwrap();
+                        assert_eq!(
+                            index.parse::<usize>().unwrap(),
+                            count.fetch_add(1, Ordering::Relaxed)
+                        );
+                        assert!(body.as_bytes()[..16384].iter().all(|b| *b == b'x'));
+                        text.drain(..text.len() - body.len() + 16384);
+                    }
                     if delay > 0 {
                         tokio::time::sleep(std::time::Duration::from_millis(delay)).await;
                     }
@@ -1151,4 +1152,41 @@ async fn a_stop_before_the_provider_starts_ends_it_as_soon_as_it_spawns() {
         exited.is_ok(),
         "a provider started after Stop must not keep running"
     );
+}
+
+#[tokio::test]
+async fn queued_text_combines_without_crossing_tool_boundaries() {
+    let mut events = vec![];
+    drive_protocol(
+        |tx| async move {
+            for (index, s) in [
+                (0, "a"),
+                (0, "b"),
+                (1, "c"),
+                (1, "stop"),
+                (1, "d"),
+                (1, "e"),
+            ] {
+                let event = if s == "stop" {
+                    ProtocolEmission::Chat(json!({"type":"content_block_stop"}))
+                } else {
+                    ProtocolEmission::TextDelta {
+                        index: Some(index),
+                        text: s.into(),
+                    }
+                };
+                tx.send(event).await.unwrap();
+            }
+        },
+        |item| {
+            events.push(match item {
+                ProtocolEmission::TextDelta { text, .. } => text,
+                ProtocolEmission::Chat(event) => event["type"].as_str().unwrap().to_owned(),
+                _ => panic!("unexpected emission"),
+            });
+            std::future::ready(())
+        },
+    )
+    .await;
+    assert_eq!(events, ["ab", "c", "content_block_stop", "de"]);
 }

@@ -27,6 +27,14 @@ impl ChatRuntime {
             return;
         };
         let data = match emission {
+            ProtocolEmission::TextDelta { text, index } => {
+                let mut event =
+                    json!({"type":"content_block_delta","delta":{"type":"text_delta","text":text}});
+                if let Some(index) = index {
+                    event["index"] = (*index).into();
+                }
+                event
+            }
             ProtocolEmission::Chat(value) => value.clone(),
             ProtocolEmission::System(text) => json!({"system":text}),
             ProtocolEmission::Session(id) => json!({"providerSessionId":id}),

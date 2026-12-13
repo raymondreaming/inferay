@@ -68,9 +68,11 @@ pub(crate) fn chat_skill_read(value: &Value) -> Option<SkillRead> {
     Some(skill)
 }
 
+pub(crate) const SKILL_FENCE: &str = "```inferay-skill";
+
 /// Text spans use JavaScript UTF-16 coordinates without duplicating message text.
 pub(crate) fn chat_skill_parts(content: &str, streaming: bool) -> Option<Vec<ChatSkillPart>> {
-    if !content.contains("```inferay-skill") {
+    if !content.contains(SKILL_FENCE) {
         return None;
     }
     let mut parts = Vec::new();
@@ -84,7 +86,7 @@ pub(crate) fn chat_skill_parts(content: &str, streaming: bool) -> Option<Vec<Cha
     while let Some((start, line)) = lines.next() {
         if !line.ends_with('\n')
             || !line
-                .strip_prefix("```inferay-skill")
+                .strip_prefix(SKILL_FENCE)
                 .is_some_and(|rest| rest.trim().is_empty())
         {
             continue;
@@ -130,7 +132,7 @@ pub(crate) fn chat_skill_parts(content: &str, streaming: bool) -> Option<Vec<Cha
         rest.split_inclusive('\n').find_map(|line| {
             let start = offset;
             offset += line.len();
-            line.strip_prefix("```inferay-skill")
+            line.strip_prefix(SKILL_FENCE)
                 .filter(|suffix| suffix.is_empty() || suffix.starts_with(char::is_whitespace))
                 .map(|_| start)
         })

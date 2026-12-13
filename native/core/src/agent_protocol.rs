@@ -26,6 +26,7 @@ pub struct CodexInvocationContext {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ProtocolEmission {
+    TextDelta { index: Option<u64>, text: String },
     Chat(Value),
     Requests(Vec<Value>),
     UserInputAcknowledged { text: String },
@@ -66,7 +67,7 @@ pub struct ClaudeProtocolState {
 }
 
 impl ClaudeProtocolState {
-    pub fn handle_event(&mut self, context: &mut AgentProtocolContext, event: &Value) {
+    pub fn handle_event(&mut self, context: &mut AgentProtocolContext, mut event: Value) {
         if let Some(session_id) = event.get("session_id").and_then(Value::as_str)
             && context.session_id.as_deref() != Some(session_id)
         {
@@ -75,16 +76,35 @@ impl ClaudeProtocolState {
                 .emissions
                 .push(ProtocolEmission::Session(session_id.into()));
         }
-        if let Some(tasks) = crate::chat_status::BackgroundTask::from_claude_event(event) {
+        if let Some(tasks) = crate::chat_status::BackgroundTask::from_claude_event(&event) {
             context
                 .emissions
                 .push(ProtocolEmission::BackgroundTasks(tasks));
             return;
         }
-        let data = event
-            .get("event")
-            .filter(|_| event["type"] == "stream_event")
-            .unwrap_or(event);
+        let mut data = if event["type"] == "stream_event" && event.get("event").is_some() {
+            event["event"].take()
+        } else {
+            event
+        };
+        // Preserve additional provider fields (errors, usage, etc.) on the full event path.
+        let index = data["index"].as_u64();
+        if data["type"] == "content_block_delta"
+            && data
+                .as_object()
+                .is_some_and(|fields| fields.len() == 2 + usize::from(index.is_some()))
+            && data["delta"]["type"] == "text_delta"
+            && data["delta"]
+                .as_object()
+                .is_some_and(|fields| fields.len() == 2)
+            && let Some(Value::String(text)) = data["delta"].get_mut("text")
+        {
+            context.emissions.push(ProtocolEmission::TextDelta {
+                index,
+                text: std::mem::take(text),
+            });
+            return;
+        }
         if data["type"] == "result"
             && let Some(text) = data["result"].as_str()
         {
@@ -111,7 +131,7 @@ impl ClaudeProtocolState {
                 )
             )
         {
-            context.emissions.push(ProtocolEmission::Chat(data.clone()));
+            context.emissions.push(ProtocolEmission::Chat(data));
         }
     }
 }
@@ -126,6 +146,7 @@ pub struct ProtocolFiles {
 #[derive(Debug, Default)]
 pub struct CodexProtocolState {
     pub assistant_open: bool,
+    responding: bool,
     pub tool_open: bool,
     pub saw_assistant_stream: bool,
     pub completed_from_event: bool,
@@ -476,6 +497,7 @@ impl CodexProtocolState {
             "content_block": { "type": "text", "text": "" }
         })));
         self.assistant_open = true;
+        self.responding = false;
         self.saw_assistant_stream = true;
     }
 
@@ -505,10 +527,10 @@ impl CodexProtocolState {
             return;
         }
         self.start_assistant(context);
-        context.emissions.push(ProtocolEmission::Chat(json!({
-            "type": "content_block_delta",
-            "delta": { "type": "text_delta", "text": delta }
-        })));
+        context.emissions.push(ProtocolEmission::TextDelta {
+            index: None,
+            text: delta.to_owned(),
+        });
 
         append_bounded_chat_content(
             &mut self.last_assistant_message,
@@ -545,7 +567,13 @@ impl CodexProtocolState {
         ));
     }
 
-    fn emit_status(&self, context: &mut AgentProtocolContext, status: &str, is_loading: bool) {
+    fn emit_status(&mut self, context: &mut AgentProtocolContext, status: &str, is_loading: bool) {
+        // Repeated status events would separate every pair of queued text fragments.
+        let responding = status == "responding" && is_loading;
+        if self.responding && responding {
+            return;
+        }
+        self.responding = responding;
         context.emissions.push(ProtocolEmission::Status {
             status: status.into(),
             is_loading,

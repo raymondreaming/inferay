@@ -68,11 +68,11 @@ fn claude_retains_tool_results_without_echoing_user_prompts() {
     let mut context = AgentProtocolContext::new("/run");
     state.handle_event(
         &mut context,
-        &json!({"type":"user","message":{"content":[{"type":"text","text":"Original prompt"}]}}),
+        json!({"type":"user","message":{"content":[{"type":"text","text":"Original prompt"}]}}),
     );
     assert!(context.take_emissions().is_empty());
     let result = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"probe","is_error":true,"content":"operation not permitted"}]}});
-    state.handle_event(&mut context, &result);
+    state.handle_event(&mut context, result.clone());
     assert_eq!(
         context.take_emissions(),
         vec![ProtocolEmission::Chat(result)]
@@ -368,4 +368,44 @@ fn afk_updates_become_reply_progress_and_one_tool_row_with_its_changed_file_once
         .collect();
     assert_eq!(changes, [vec![PathBuf::from("/repo/a.rs")]]);
     assert_eq!(state.last_assistant_message(), "Editing now.");
+}
+
+#[test]
+fn providers_share_reply_fragments_and_preserve_extra_fields() {
+    let mut context = AgentProtocolContext::new("/run");
+    let mut codex = CodexProtocolState::default();
+    for _ in 0..2 {
+        codex.handle_notification(
+            &mut context,
+            "item/agentMessage/delta",
+            &json!({"delta":"hello"}),
+            &ProtocolFiles::default(),
+        );
+    }
+    assert_eq!(
+        context
+            .emissions
+            .iter()
+            .filter(
+                |e| matches!(e, ProtocolEmission::Status { status, .. } if status == "responding")
+            )
+            .count(),
+        1
+    );
+    let mut claude = inferay_core::agent_protocol::ClaudeProtocolState::default();
+    let mut event = json!({"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hello"}});
+    claude.handle_event(&mut context, json!({"type":"stream_event","event":event}));
+    event["is_error"] = json!(true);
+    claude.handle_event(&mut context, event.clone());
+    assert!(context.emissions.ends_with(&[
+        ProtocolEmission::TextDelta {
+            index: None,
+            text: "hello".into()
+        },
+        ProtocolEmission::TextDelta {
+            index: Some(0),
+            text: "hello".into()
+        },
+        ProtocolEmission::Chat(event),
+    ]));
 }

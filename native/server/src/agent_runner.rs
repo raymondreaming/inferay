@@ -72,7 +72,8 @@ impl ProtocolSender {
                 .iter()
                 .map(|task| task.description.capacity() + task.kind.capacity())
                 .sum(),
-            ProtocolEmission::UserInputAcknowledged { text } => text.capacity(),
+            ProtocolEmission::TextDelta { text, .. }
+            | ProtocolEmission::UserInputAcknowledged { text } => text.capacity(),
             ProtocolEmission::System(s)
             | ProtocolEmission::Session(s)
             | ProtocolEmission::Title(s) => s.capacity(),
@@ -149,9 +150,32 @@ where
 {
     let (sender, mut receiver) = protocol_channel();
     let (result, ()) = tokio::join!(run(sender), async {
-        while let Some(emission) = receiver.recv().await {
-            let (emission, _budget) = emission;
+        // Merge only contiguous, unadorned text fragments already queued.
+        // Keep byte permits through delivery and stop at every semantic boundary.
+        let mut pending = receiver.recv().await;
+        while let Some((mut emission, mut budget)) = pending.take() {
+            if let ProtocolEmission::TextDelta { index, text } = &mut emission {
+                while let Ok((next, permit)) = receiver.try_recv() {
+                    if let ProtocolEmission::TextDelta {
+                        index: other,
+                        text: fragment,
+                    } = &next
+                        && index == other
+                        && text.len() + fragment.len() <= MAX_STREAM_CHARS
+                    {
+                        text.push_str(fragment);
+                        budget.merge(permit);
+                    } else {
+                        pending = Some((next, permit));
+                        break;
+                    }
+                }
+            }
             apply(emission).await;
+            drop(budget);
+            if pending.is_none() {
+                pending = receiver.recv().await;
+            }
         }
     });
     result
@@ -830,7 +854,7 @@ async fn run_claude(
                 // keeps it going for one more.
                 let replied = event["type"] == "result"
                     && ((prompt_unread.is_none() && steering.is_empty()) || handle.is_cancelled());
-                protocol.handle_event(context, &event);
+                protocol.handle_event(context, event);
                 flush_emissions(context, emissions).await;
                 if replied {
                     break true;
@@ -1181,6 +1205,7 @@ async fn run_codex(
     .await;
     if let Ok((thread_id, initial_turn_id, root_turn_id)) = &startup {
         let mut turn_id = initial_turn_id.clone();
+        let mut saw_delta = false;
         let mut waiting_for_continuation = false;
         let mut goal_check = None;
         let mut continuation_deadline = None;
@@ -1374,15 +1399,17 @@ async fn run_codex(
                     {
                         continue;
                     }
-                    if message["method"].as_str().is_some_and(|method| method.ends_with("/delta")) { handle.mark("firstDelta"); }
-                    let is_completed = message.get("method").and_then(Value::as_str) == Some("turn/completed");
+                    let Some(method) = message["method"].as_str() else { continue };
+                    if !saw_delta && method.ends_with("/delta") {
+                        saw_delta = true;
+                        handle.mark("firstDelta");
+                    }
+                    let is_completed = method == "turn/completed";
                     if is_completed && event_turn != Some(turn_id.as_str()) {
                         continue;
                     }
-                    if let Some(method) = message["method"].as_str() {
-                        crate::agent_protocol::handle_codex_notification(state, context, method, &message["params"]);
-                        flush_emissions(context, emissions).await;
-                    }
+                    crate::agent_protocol::handle_codex_notification(state, context, method, params);
+                    flush_emissions(context, emissions).await;
                     if is_completed {
                         if interrupt_deadline.is_some() || handle.is_cancelled()
                             || params["turn"]["status"].as_str().is_some_and(|status| status != "completed")
@@ -1949,7 +1976,7 @@ fn emit_error(context: &mut AgentProtocolContext, message: String) {
 }
 
 async fn flush_emissions(context: &mut AgentProtocolContext, sender: &ProtocolSender) {
-    for emission in context.take_emissions() {
+    for emission in context.emissions.drain(..) {
         let _ = sender.send(emission).await;
     }
 }

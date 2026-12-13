@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 
-use crate::prompts::cards::ChatSkillPart;
+use crate::prompts::cards::{ChatSkillPart, SKILL_FENCE};
 use crate::prompts::{SkillProposal, SkillRead};
 use crate::tool_presentation::{
     AskUserQuestion, McpElicitation, ToolDisplayInfo, ToolOutputSummary,
@@ -429,7 +429,20 @@ impl ChatMessageBuffer {
             }
             "assistant" => self.apply_assistant_event(event),
             "content_block_start" => self.apply_block_start(event),
-            "content_block_delta" => self.apply_block_delta(event),
+            "content_block_delta" => {
+                let delta = &event["delta"];
+                match delta["type"].as_str() {
+                    Some("text_delta") => {
+                        return self.append_reply(delta["text"].as_str().unwrap_or_default());
+                    }
+                    Some("input_json_delta") => self.append_fragment(
+                        self.current_tool_index,
+                        delta["partial_json"].as_str().unwrap_or_default(),
+                        true,
+                    ),
+                    _ => return,
+                }
+            }
             "content_block_stop" => {
                 self.patch_streaming(self.current_assistant_index, false);
                 self.patch_streaming(self.current_tool_index, false);
@@ -890,18 +903,53 @@ impl ChatMessageBuffer {
         }
     }
 
-    fn apply_block_delta(&mut self, event: &Value) {
-        let Some(delta) = event.get("delta") else {
+    pub fn append_reply(&mut self, text: &str) {
+        let Some(index) = self.current_assistant_index else {
             return;
         };
-        let (index, field, tool_input) = match delta["type"].as_str() {
-            Some("text_delta") => (self.current_assistant_index, "text", false),
-            Some("input_json_delta") => (self.current_tool_index, "partial_json", true),
-            _ => return,
-        };
-        let Some(text) = delta[field].as_str().filter(|text| !text.is_empty()) else {
+        if text.is_empty() {
             return;
-        };
+        }
+        let added = javascript_length(text);
+        // The retained counts already cover the prefix. Only replacements and
+        // history eviction need the full trimming path.
+        if self
+            .message_chars
+            .get(index)
+            .is_some_and(|count| count + added <= CHAT_SINGLE_MESSAGE_CHAR_LIMIT)
+            && self.total_chars + added <= CHAT_MESSAGE_CHAR_LIMIT
+        {
+            let message = &mut self.messages[index];
+            // A fence may straddle two fragments. A plain last row keeps its
+            // layout unless the new text can start a card or duplicate a reply.
+            let overlap = message.content.len().saturating_sub(SKILL_FENCE.len() - 1);
+            message.content.push_str(text);
+            self.message_chars[index] += added;
+            self.total_chars += added;
+            if message
+                .render
+                .as_ref()
+                .is_some_and(|render| render.skill_parts.is_none())
+                && !message.content[message.content.floor_char_boundary(overlap)..]
+                    .contains(SKILL_FENCE)
+                && index + 1 == self.messages.len()
+                && (index == 0 || self.messages[index - 1].role != "assistant")
+            {
+                self.mark_content_changed(index);
+            } else {
+                self.mark_changed(index);
+            }
+        } else {
+            self.append_fragment(Some(index), text, false);
+            self.trim();
+        }
+        self.prepare_render_model();
+    }
+
+    fn append_fragment(&mut self, index: Option<usize>, text: &str, tool_input: bool) {
+        if text.is_empty() {
+            return;
+        }
         let Some(index) = index else { return };
         let Some(message) = self.messages.get_mut(index) else {
             return;
@@ -976,13 +1024,17 @@ impl ChatMessageBuffer {
         self.mark_changed(index);
     }
 
-    fn mark_changed(&mut self, index: usize) {
+    fn mark_content_changed(&mut self, index: usize) {
         self.dirty_start = Some(self.dirty_start.map_or(index, |start| start.min(index)));
+        self.revision += 1;
+    }
+
+    fn mark_changed(&mut self, index: usize) {
+        self.mark_content_changed(index);
         self.render_dirty_start = Some(
             self.render_dirty_start
                 .map_or(index, |start| start.min(index)),
         );
-        self.revision += 1;
     }
 
     fn push(&mut self, message: ChatTranscriptMessage) {
@@ -1554,4 +1606,36 @@ mod output_reference_tests {
                 .continues_after
         );
     }
+}
+
+#[test]
+fn streaming_reply_tracks_unicode_and_split_skill_fences() {
+    let mut buffer = ChatMessageBuffer::default();
+    buffer.apply_event(
+        &serde_json::json!({"type":"content_block_start","content_block":{"type":"text"}}),
+    );
+    for fragment in ["🌳🌳🌳🌳🌳\n``", "`infer", "ay-skill\n"] {
+        buffer.append_reply(fragment);
+        assert_eq!(
+            buffer.total_chars,
+            javascript_length(&buffer.messages()[0].content)
+        );
+    }
+    assert!(matches!(
+        buffer.messages()[0]
+            .render
+            .as_ref()
+            .unwrap()
+            .skill_parts
+            .as_ref()
+            .unwrap()
+            .last(),
+        Some(ChatSkillPart::Pending { .. })
+    ));
+    buffer.append_reply(&"🌳".repeat(CHAT_SINGLE_MESSAGE_CHAR_LIMIT / 2));
+    assert_eq!(
+        buffer.total_chars,
+        javascript_length(&buffer.messages()[0].content)
+    );
+    assert!(buffer.total_chars <= CHAT_SINGLE_MESSAGE_CHAR_LIMIT);
 }
