@@ -172,7 +172,7 @@ pub(super) async fn run_afk(
         let prompt = rpc
             .send(
                 "session/prompt",
-                json!({"sessionId":session_id,"prompt":[{"type":"text","text":run.prompt}]}),
+                json!({"sessionId":session_id,"prompt":[{"type":"text","text":super::RESPONSE_STYLE},{"type":"text","text":run.prompt}]}),
             )
             .await?;
         handle.mark("turnAccepted");

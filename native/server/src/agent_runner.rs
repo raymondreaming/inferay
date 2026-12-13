@@ -894,7 +894,7 @@ fn claude_invocation_args(run: &ProviderRun<'_>, mcp_config: Option<&Path>) -> V
         crate::agent_mcp::claude_policy(run.env),
         "--append-system-prompt".into(),
         format!(
-            "{}\n\n{DIRECT_INTEGRATIONS}",
+            "{}\n\n{DIRECT_INTEGRATIONS}\n\n{RESPONSE_STYLE}",
             run.invocation
                 .developer_instructions
                 .as_deref()
@@ -919,6 +919,8 @@ pub(crate) fn claude_message(text: &str, images: &[PathBuf]) -> String {
         .trim_start()
         .to_owned()
 }
+
+pub(crate) const RESPONSE_STYLE: &str = "Write replies and progress updates in clear, natural language that someone without a technical background can follow. Lead with the answer or what changed and why it matters to the user. Use everyday words, short paragraphs, and concrete examples when helpful. Explain any necessary technical term the first time you use it. Keep implementation details brief unless the user asks for depth. State important limits or uncertainty plainly. If the user needs to act, give one clear next step. Respect the user's requested format and level of detail.";
 
 pub(crate) const DIRECT_INTEGRATIONS: &str = "You are running inside Inferay through the installed provider harness. Inferay owns the conversation, project bindings, queue and approval cards. Use native Inferay tools for app-owned resources; ordinary coding needs no app tools. A proposal is pending user action, not a saved change. Use absolute Markdown file links for local outputs. Inferay uses local Git and the GitHub CLI directly. GitKraken tools are disabled in Inferay. Use the direct Linear MCP tools for Linear; discover the available tools before claiming access is missing. If a direct integration is unavailable, report that specific connection failure rather than asking the user to connect GitKraken.";
 async fn run_codex(
@@ -1379,7 +1381,7 @@ fn codex_thread_params(invocation: &CodexInvocationContext) -> Value {
         "approvalPolicy": "never",
         "sandbox": "danger-full-access",
         "model": invocation.model,
-        "developerInstructions": format!("{}\n\n{DIRECT_INTEGRATIONS}", invocation.developer_instructions.as_deref().unwrap_or_default()),
+        "developerInstructions": format!("{}\n\n{DIRECT_INTEGRATIONS}\n\n{RESPONSE_STYLE}", invocation.developer_instructions.as_deref().unwrap_or_default()),
         "ephemeral": false
     })
 }

@@ -23,7 +23,7 @@ pub fn agent_eval_contract() -> Value {
         .retain(|tool| tool["name"] != "inferay_tools");
     json!({
         "instructions": {
-            "shared": format!("{}\n\n{}", crate::agent_runner::DIRECT_INTEGRATIONS, crate::chat_runtime::SKILL_AUTHORING_INSTRUCTIONS),
+            "shared": format!("{}\n\n{}\n\n{}", crate::agent_runner::DIRECT_INTEGRATIONS, crate::agent_runner::RESPONSE_STYLE, crate::chat_runtime::SKILL_AUTHORING_INSTRUCTIONS),
             "codex": crate::chat_runtime::CODEX_WORKFLOW_INSTRUCTIONS,
         },
         "tools":tools,
