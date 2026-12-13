@@ -56,7 +56,7 @@ struct Checkpoint {
     timestamp: u64,
     user_message: String,
     #[serde(default, skip_serializing)]
-    before_snapshot: Arc<HashMap<String, Option<String>>>,
+    before_snapshot: Arc<HashMap<String, Option<Arc<str>>>>,
     changed_files: Arc<[FileSnapshot]>,
     reverted: bool,
     #[serde(default)]
@@ -79,14 +79,20 @@ impl Checkpoint {
         .then(|| path_to_string(&relative)))
     }
 
-    async fn before(&self, path: &str) -> Option<String> {
+    async fn before(&self, path: &str) -> Result<Option<String>, String> {
         if let Some(before) = self.before_snapshot.get(path) {
-            before.clone()
-        } else if let Some(git_root) = &self.git_root {
-            git_snapshot_blob(git_root, self.head_sha.as_deref(), path).await
-        } else {
-            None
+            let Some(content) = before else {
+                return Ok(None);
+            };
+            return match &self.git_root {
+                Some(root) => store_blob(root, content).await.map(Some),
+                None => Ok(Some(content.to_string())),
+            };
         }
+        Ok(match &self.git_root {
+            Some(root) => git_snapshot_blob(root, self.head_sha.as_deref(), path).await,
+            None => None,
+        })
     }
 }
 
@@ -141,6 +147,7 @@ pub struct CheckpointService {
     client_storage_path: PathBuf,
     store: Arc<OnceCell<Mutex<Vec<Checkpoint>>>>,
     save_lock: Arc<Mutex<()>>,
+    files: SnapshotFiles,
 }
 
 impl CheckpointService {
@@ -155,6 +162,7 @@ impl CheckpointService {
             client_storage_path,
             store: Arc::new(OnceCell::new()),
             save_lock: Arc::new(Mutex::new(())),
+            files: Default::default(),
         }
     }
 
@@ -232,11 +240,16 @@ impl CheckpointService {
         {
             return Err("Checkpoint cwd is outside git root".to_owned());
         }
-        let head_sha = match &git_root {
-            Some(root) => get_head_sha(root).await,
-            None => None,
-        };
-        let before_snapshot = Arc::new(capture_snapshot(&safe_cwd, git_root.as_deref()).await?);
+        let (head_sha, snapshot) = tokio::join!(
+            async {
+                match &git_root {
+                    Some(root) => get_head_sha(root).await,
+                    None => None,
+                }
+            },
+            capture_snapshot(&safe_cwd, git_root.as_deref(), self.files.clone())
+        );
+        let before_snapshot = Arc::new(snapshot?);
 
         let checkpoint = Checkpoint {
             id: id.clone(),
@@ -281,7 +294,7 @@ impl CheckpointService {
             if !seen.insert(path.clone()) {
                 continue;
             }
-            let before = checkpoint.before(&path).await;
+            let before = checkpoint.before(&path).await?;
             let after_content = safe_read_file(&root.join(&path)).await;
             let after = if checkpoint.git_root.is_some() {
                 match after_content {
@@ -428,7 +441,7 @@ impl CheckpointService {
             }
             let before_ref = match saved {
                 Some(file) => file.blob_before.clone(),
-                None => checkpoint.before(&path).await,
+                None => checkpoint.before(&path).await.ok().flatten(),
             };
             let Some(before_ref) = before_ref else {
                 continue;
@@ -518,10 +531,62 @@ fn parse_porcelain(output: &str) -> Vec<(String, String)> {
         .collect()
 }
 
+#[cfg(unix)]
+type SnapshotEntries = HashMap<PathBuf, ((u64, u64, i64, i64, u64), Arc<str>)>;
+
+// Keep one bounded set of immutable file contents. Unix ctime catches
+// same-size edits even when a tool restores the modification timestamp.
+#[derive(Clone, Default)]
+struct SnapshotFiles {
+    #[cfg(unix)]
+    entries: Arc<std::sync::Mutex<SnapshotEntries>>,
+}
+
+impl SnapshotFiles {
+    #[cfg(unix)]
+    fn read(&self, path: &Path) -> Option<Arc<str>> {
+        use std::os::unix::fs::MetadataExt;
+        let meta = std::fs::metadata(path).ok()?;
+        if !meta.is_file() || meta.len() > MAX_FILE_SIZE || is_binary(path) {
+            return None;
+        }
+        let key = (
+            meta.dev(),
+            meta.ino(),
+            meta.ctime(),
+            meta.ctime_nsec(),
+            meta.len(),
+        );
+        if let Some((_, content)) = self
+            .entries
+            .lock()
+            .unwrap()
+            .get(path)
+            .filter(|(stamp, _)| *stamp == key)
+        {
+            return Some(content.clone());
+        }
+        let content: Arc<str> = read_file(path)?.into();
+        let mut entries = self.entries.lock().unwrap();
+        if entries.len() >= 2048 {
+            entries.clear();
+        }
+        if content.len() <= 16 * 1024 {
+            entries.insert(path.to_owned(), (key, content.clone()));
+        }
+        Some(content)
+    }
+    #[cfg(not(unix))]
+    fn read(&self, path: &Path) -> Option<Arc<str>> {
+        read_file(path).map(Into::into)
+    }
+}
+
 async fn capture_snapshot(
     cwd: &Path,
     git_root: Option<&Path>,
-) -> Result<HashMap<String, Option<String>>, String> {
+    files: SnapshotFiles,
+) -> Result<HashMap<String, Option<Arc<str>>>, String> {
     let Some(root) = git_root else {
         let cwd = cwd.to_owned();
         return tokio::task::spawn_blocking(move || {
@@ -534,7 +599,7 @@ async fn capture_snapshot(
                 .filter_entry(|entry| !SKIP_DIRS.iter().any(|name| entry.file_name() == *name))
                 .filter_map(|entry| match entry {
                     Ok(entry) if entry.file_type().is_file() => {
-                        read_file(entry.path()).map(|content| {
+                        files.read(entry.path()).map(|content| {
                             Ok((
                                 path_to_string(&path_relative(&cwd, entry.path())),
                                 Some(content),
@@ -557,23 +622,24 @@ async fn capture_snapshot(
     let output = run_git(&args, root, None)
         .await
         .map_err(|_| "Unable to capture Git working tree state".to_owned())?;
-    let mut snapshot = HashMap::new();
-    for (status, path) in parse_porcelain(&output) {
-        if is_binary(Path::new(&path)) || is_skipped_path(Path::new(&path)) {
-            continue;
+    let root = root.to_owned();
+    tokio::task::spawn_blocking(move || {
+        let mut snapshot = HashMap::new();
+        for (status, path) in parse_porcelain(&output) {
+            if is_binary(Path::new(&path)) || is_skipped_path(Path::new(&path)) {
+                continue;
+            }
+            let content = if status.as_bytes().contains(&b'D') {
+                None
+            } else {
+                files.read(&root.join(&path))
+            };
+            snapshot.insert(path, content);
         }
-        let content = if status.as_bytes().contains(&b'D') {
-            None
-        } else {
-            safe_read_file(&root.join(&path)).await
-        };
-        let blob = match content {
-            Some(content) => Some(store_blob(root, &content).await?),
-            None => None,
-        };
-        snapshot.insert(path, blob);
-    }
-    Ok(snapshot)
+        snapshot
+    })
+    .await
+    .map_err(|error| error.to_string())
 }
 
 async fn safe_read_file(path: &Path) -> Option<String> {
@@ -610,8 +676,10 @@ async fn git_snapshot_blob(
     relative_path: &str,
 ) -> Option<String> {
     let spec = format!("{}:{relative_path}", commit_sha.unwrap_or("HEAD"));
-    let content = run_git(&["show", &spec], git_root, None).await.ok()?;
-    store_blob(git_root, &content).await.ok()
+    let id = run_git(&["rev-parse", "--verify", &spec], git_root, None)
+        .await
+        .ok()?;
+    Some(id.trim().to_owned())
 }
 
 async fn store_blob(git_root: &Path, content: &str) -> Result<String, String> {
