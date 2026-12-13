@@ -93,3 +93,45 @@ fn reads_see_commits_without_waiting_for_an_uncommitted_writer() {
     writer.execute_batch("COMMIT").unwrap();
     assert_eq!(store.load().unwrap()[0].id, prompt.id);
 }
+
+#[test]
+fn editable_defaults_respect_overrides_and_stay_deleted_across_upgrades() {
+    let root = tempfile::tempdir().unwrap();
+    let local = root.path().join("local.json");
+    let bundled = root.path().join("bundled.json");
+    let make = |command: &str, now| {
+        Prompt::custom(
+            json!({"name":command,"command":command,"promptTemplate":"Original"})
+                .as_object()
+                .unwrap(),
+            now,
+        )
+        .unwrap()
+    };
+    let mut fixed = make("fixed", 1);
+    fixed.is_built_in = true;
+    let mut edited = make("edited", 2);
+    let starter = make("starter", 3);
+    std::fs::write(
+        &bundled,
+        serde_json::to_vec(&[&fixed, &edited, &starter]).unwrap(),
+    )
+    .unwrap();
+    edited.prompt_template = "Mine".into();
+    std::fs::write(&local, serde_json::to_vec(&[&edited]).unwrap()).unwrap();
+    let open = || PromptStore::open(bundled.clone(), local.clone()).unwrap();
+    let mut store = open();
+    assert!(store.load().unwrap().contains(&edited));
+    assert!(store.delete(&fixed.id).is_err());
+    store.delete(&edited.id).unwrap();
+    store.delete(&starter.id).unwrap();
+    assert_eq!(store.load().unwrap(), [fixed.clone()]);
+    drop(store);
+    fixed.prompt_template = "Updated".into();
+    std::fs::write(
+        &bundled,
+        serde_json::to_vec(&[&fixed, &edited, &starter]).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(open().load().unwrap(), [fixed]);
+}

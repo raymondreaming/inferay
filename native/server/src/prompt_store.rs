@@ -12,7 +12,7 @@ mod tests;
 
 #[derive(Debug)]
 pub(crate) struct PromptStore {
-    bundled_path: PathBuf,
+    built_ins: Vec<Prompt>,
     db: rusqlite::Connection,
 }
 
@@ -49,13 +49,31 @@ impl PromptStore {
             }
             tx.execute("INSERT INTO migrations VALUES('global-skills-v1')", [])?;
         }
+        // Editable defaults belong to the profile after the first import.
+        // Merging them on every read would undo a user's deletion.
+        let mut built_ins: Vec<Prompt> =
+            crate::json_file::read_existing(&bundled_path)?.unwrap_or_default();
+        if !built_ins.is_empty()
+            && tx.execute(
+                "INSERT OR IGNORE INTO migrations VALUES('editable-defaults-v1')",
+                [],
+            )? == 1
+        {
+            for prompt in built_ins.iter().filter(|p| !p.is_built_in) {
+                tx.execute(
+                    "INSERT INTO skills(id,body) VALUES(?,?) ON CONFLICT(id) DO NOTHING",
+                    rusqlite::params![prompt.id, serde_json::to_string(prompt)?],
+                )?;
+            }
+        }
+        built_ins.retain(|p| p.is_built_in);
         tx.commit()?;
-        Ok(Self { bundled_path, db })
+        Ok(Self { built_ins, db })
     }
 
     pub fn load(&self) -> Result<Vec<Prompt>, String> {
         Ok(merge_prompts(
-            crate::json_file::read_existing(&self.bundled_path)?.unwrap_or_default(),
+            self.built_ins.clone(),
             crate::project_store::rows(&self.db, "SELECT body FROM skills ORDER BY id", [])
                 .map_err(|error| error.to_string())?,
         ))
