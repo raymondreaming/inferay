@@ -923,6 +923,52 @@ pub(crate) fn claude_message(text: &str, images: &[PathBuf]) -> String {
 pub(crate) const RESPONSE_STYLE: &str = "Write replies and progress updates in clear, natural language that someone without a technical background can follow. Lead with the answer or what changed and why it matters to the user. Use everyday words, short paragraphs, and concrete examples when helpful. Explain any necessary technical term the first time you use it. Keep implementation details brief unless the user asks for depth. State important limits or uncertainty plainly. If the user needs to act, give one clear next step. Respect the user's requested format and level of detail.";
 
 pub(crate) const DIRECT_INTEGRATIONS: &str = "You are running inside Inferay through the installed provider harness. Inferay owns the conversation, project bindings, queue and approval cards. Use native Inferay tools for app-owned resources; ordinary coding needs no app tools. A proposal is pending user action, not a saved change. Use absolute Markdown file links for local outputs. Inferay uses local Git and the GitHub CLI directly. GitKraken tools are disabled in Inferay. Use the direct Linear MCP tools for Linear; discover the available tools before claiming access is missing. If a direct integration is unavailable, report that specific connection failure rather than asking the user to connect GitKraken.";
+// Only remember a successfully opened HTTP thread using the default endpoint.
+// Changes to the account environment, executable or config layers force discovery.
+fn codex_route_scope(run: &ProviderRun<'_>) -> Option<u64> {
+    use std::hash::{Hash, Hasher};
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    let mut env: Vec<_> = run.env.iter().collect();
+    env.sort_unstable();
+    env.hash(&mut hash);
+    run.invocation.cwd.hash(&mut hash);
+    run.binary.hash(&mut hash);
+    std::fs::metadata(run.binary)
+        .ok()?
+        .modified()
+        .ok()?
+        .hash(&mut hash);
+    let home = run
+        .env
+        .get(OsStr::new("CODEX_HOME"))
+        .map(PathBuf::from)
+        .or_else(|| {
+            run.env
+                .get(OsStr::new("HOME"))
+                .map(|h| PathBuf::from(h).join(".codex"))
+        })?;
+    for path in [
+        home.join("config.toml"),
+        PathBuf::from("/etc/codex/config.toml"),
+        PathBuf::from("/etc/codex/requirements.toml"),
+    ]
+    .into_iter()
+    .chain(
+        run.invocation
+            .cwd
+            .ancestors()
+            .map(|p| p.join(".codex/config.toml")),
+    ) {
+        path.hash(&mut hash);
+        match std::fs::read(path) {
+            Ok(bytes) => bytes.hash(&mut hash),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(_) => return None,
+        }
+    }
+    Some(hash.finish())
+}
+
 async fn run_codex(
     run: ProviderRun<'_>,
     handle: &AgentProcessHandle,
@@ -937,16 +983,33 @@ async fn run_codex(
             is_loading: true,
         })
         .await;
-    let mut child = match spawn_codex_app_server(run.binary, &run.invocation.cwd, run.env, &[]) {
-        Ok(child) => child,
-        Err(error) => {
-            if !handle.is_cancelled() {
-                emit_error(context, error.to_string());
-            }
-            flush_emissions(context, emissions).await;
-            return String::new();
-        }
+    static HTTP_THREADS: Mutex<VecDeque<(u64, String)>> = Mutex::new(VecDeque::new());
+    let scope = codex_route_scope(&run);
+    let known_http = scope
+        .zip(run.invocation.session_id.as_ref())
+        .is_some_and(|(scope, id)| {
+            HTTP_THREADS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|(key, thread)| *key == scope && thread == id)
+        });
+    let overrides = if known_http {
+        codex_http_provider_overrides(&Value::Null)
+    } else {
+        vec![]
     };
+    let mut child =
+        match spawn_codex_app_server(run.binary, &run.invocation.cwd, run.env, &overrides) {
+            Ok(child) => child,
+            Err(error) => {
+                if !handle.is_cancelled() {
+                    emit_error(context, error.to_string());
+                }
+                flush_emissions(context, emissions).await;
+                return String::new();
+            }
+        };
     let mut pid = child.id();
     handle.set_pid(pid);
     if let Some(pid) = pid {
@@ -962,7 +1025,8 @@ async fn run_codex(
     };
     handle.mark("processSpawned");
     let startup = async {
-        let mut selected_http = false;
+        let mut selected_http = known_http;
+        let mut default_endpoint = known_http;
         let config = loop {
             rpc.request(
                 "initialize",
@@ -999,6 +1063,7 @@ async fn run_codex(
                     true
                 };
                 if use_http {
+                    default_endpoint = config["config"]["openai_base_url"].is_null();
                     if let Some(old_pid) = pid { tree_kill(old_pid); }
                     let _ = child.kill().await;
                     if let Some(old_pid) = pid.take() { tracker.untrack_pid(old_pid); }
@@ -1064,6 +1129,12 @@ async fn run_codex(
             .ok_or("Codex App Server did not return a thread id")?
             .to_owned();
         handle.mark("conversationReady");
+        if selected_http && default_endpoint && let Some(scope) = scope {
+            let mut threads = HTTP_THREADS.lock().unwrap();
+            threads.retain(|(_,id)| id != &thread_id);
+            threads.push_front((scope, thread_id.clone()));
+            threads.truncate(64);
+        }
         state.set_session(context, thread_id.clone());
         state.handle_notification(context, "thread/name/updated", &json!({
             "threadId": thread_id, "threadName": thread_response["thread"]["name"]

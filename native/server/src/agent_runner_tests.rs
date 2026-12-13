@@ -403,6 +403,36 @@ async fn child_and_stale_turns_cannot_complete_or_contaminate_the_root_turn() {
 }
 
 #[tokio::test]
+async fn http_thread_skips_discovery_until_config_changes() {
+    let f = Fixture::new("resume-large");
+    let invocation = f.invocation(true);
+    let env = HashMap::from([(OsString::from("CODEX_HOME"), f.root.as_os_str().to_owned())]);
+    for expected in [2, 3, 5] {
+        if expected == 5 {
+            std::fs::write(f.root.join("config.toml"), "# changed").unwrap();
+        }
+        let (tx, _rx) = protocol_channel();
+        run_codex(
+            ProviderRun {
+                binary: &f.binary,
+                invocation: &invocation,
+                env: &env,
+                prompt: "continue",
+            },
+            &f.handle(),
+            &RuntimePidTracker::new(f.root.join("pids.json")),
+            &mut AgentProtocolContext::new(f.root.clone()),
+            &mut CodexProtocolState::default(),
+            &tx,
+        )
+        .await;
+        let log = std::fs::read_to_string(f.root.join("requests.jsonl")).unwrap();
+        assert_eq!(log.matches("\"method\": \"initialize\"").count(), expected);
+        assert!(log.contains("clear, natural language"));
+    }
+}
+
+#[tokio::test]
 async fn resume_omits_large_history_and_reports_frame_failures_once() {
     for mode in [
         "resume-large",
