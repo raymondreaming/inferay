@@ -120,6 +120,12 @@ pub struct ChatEdit {
 }
 
 impl ChatTranscriptMessage {
+    pub fn user(text: &str, images: Option<Vec<String>>) -> Self {
+        let mut message = Self::new("user", text);
+        message.images = images.filter(|images| !images.is_empty());
+        message
+    }
+
     fn new(role: &str, content: &str) -> Self {
         Self {
             id: format!("s{}", uuid::Uuid::new_v4()),
@@ -222,9 +228,7 @@ pub struct ChatMessageBuffer {
 
 impl ChatMessageBuffer {
     pub fn push_user(&mut self, text: &str, images: Option<Vec<String>>) {
-        let mut message = ChatTranscriptMessage::new("user", text);
-        message.images = images.filter(|images| !images.is_empty());
-        self.push(message);
+        self.push(ChatTranscriptMessage::user(text, images));
     }
 
     pub fn push_user_with_id(
@@ -233,9 +237,8 @@ impl ChatMessageBuffer {
         text: &str,
         images: Option<Vec<String>>,
     ) {
-        let mut message = ChatTranscriptMessage::new("user", text);
+        let mut message = ChatTranscriptMessage::user(text, images);
         message.id = id.into();
-        message.images = images.filter(|images| !images.is_empty());
         self.push(message);
     }
 

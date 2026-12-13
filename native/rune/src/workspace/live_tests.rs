@@ -9,6 +9,7 @@ fn update(start: usize, messages: Vec<ChatTranscriptMessage>) -> Update {
         commands: None,
         run_status: ChatRunStatus::default(),
         terminal: false,
+        rejected: vec![],
         prior_activity: vec![],
         refresh_title: false,
         queue: None,
@@ -124,4 +125,26 @@ fn benchmark_stream_burst_preparation() {
             }
         }
     });
+}
+
+#[test]
+fn coalesced_queue_and_rejection_resolve_only_matching_sends() {
+    let _serial = crate::task::testing::serial();
+    let mut view = Workspace::empty();
+    let chat = &mut view.conversations[0];
+    chat.loaded = true;
+    let mut first = update(0, vec![]);
+    let mut second = update(0, vec![]);
+    let pending = &mut chat.transcript.pending;
+    for text in ["rejected", "queued", "still sending"] {
+        pending.push(crate::transcript::Row::outgoing(text, &[]));
+    }
+    first.rejected.push(pending[0].message.id.clone());
+    second.queue = Some(vec![json!({"id":pending[1].message.id})]);
+    first.merge(second);
+    view.apply_live_update(0, first);
+    let chat = &view.conversations[0];
+    assert_eq!(chat.input.content(), "rejected");
+    assert_eq!(chat.transcript.pending.len(), 1);
+    assert_eq!(chat.transcript.pending[0].message.content, "still sending");
 }

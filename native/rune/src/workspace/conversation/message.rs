@@ -145,7 +145,7 @@ impl Workspace {
         } else {
             let user = message.role == "user";
             let body = if user {
-                self.user_message(index, message_index)
+                Self::user_message(item)
             } else {
                 col().child(rune::memo(
                     format!("answer-{index}-{}", message.id),
@@ -333,8 +333,7 @@ impl Workspace {
         element
     }
 
-    fn user_message(&self, index: usize, message_index: usize) -> El {
-        let row_data = &self.conversations[index].transcript.rows()[message_index];
+    pub(super) fn user_message(row_data: &crate::transcript::Row) -> El {
         let message = &row_data.message;
         let images = message.images.as_deref().unwrap_or_default();
         let has_images = !images.is_empty();

@@ -23,6 +23,7 @@ pub(crate) struct Update {
     commands: Option<tokio::sync::mpsc::Sender<Command>>,
     run_status: ChatRunStatus,
     terminal: bool,
+    rejected: Vec<String>,
     prior_activity: Vec<(ChatRunStatus, bool)>,
     refresh_title: bool,
     queue: Option<Vec<Value>>,
@@ -33,7 +34,8 @@ impl Update {
     // Each admitted patch replaces a suffix. Keep the earliest untouched prefix
     // and the newest suffix before performing Markdown and syntax preparation.
     fn merge(&mut self, next: Self) {
-        let previous = std::mem::replace(self, next);
+        let mut previous = std::mem::replace(self, next);
+        self.rejected.append(&mut previous.rejected);
         self.changed = match (previous.changed, self.changed.take()) {
             (Some((start, mut earlier)), Some((new_start, newer))) if new_start > start => {
                 assert!(new_start - start <= earlier.len());
@@ -350,9 +352,16 @@ impl Workspace {
                     .unwrap_or_default()
                     .as_millis() as u64,
             );
-        if started {
+        let message_id = if !stop && !local_command {
+            let echo = crate::transcript::Row::outgoing(&text, &chat.images);
+            let id = echo.message.id.clone();
+            chat.transcript.pending.push(echo);
             tx.scroll_to_bottom(super::conversation::transcript_key(index));
-        }
+            Some(id)
+        } else {
+            None
+        };
+        let sent_id = message_id.clone();
         let sent_text = text.clone();
         let sent_images = chat.images.clone();
         let images = sent_images.clone();
@@ -388,7 +397,7 @@ impl Workspace {
                         .buffered(3)
                         .try_collect()
                         .await?;
-                    let mut message = json!({"images":uploaded,"type":"chat:send", "paneId":pane, "text":text,
+                    let mut message = json!({"images":uploaded,"type":"chat:send", "messageId":message_id, "paneId":pane, "text":text,
                         "agentKind":config.agent_kind, "model":config.model, "reasoningLevel":config.reasoning_level,
                         "account":config.account});
                     if let Some(cwd) = saved["cwd"].as_str() {
@@ -419,6 +428,9 @@ impl Workspace {
                     }
                     Ok(()) => {}
                     Err(error) => {
+                        if let Some(id) = sent_id {
+                            chat.transcript.pending.retain(|echo| echo.message.id != id);
+                        }
                         if started {
                             chat.run.submission_failed();
                         }
@@ -615,6 +627,7 @@ impl Workspace {
                                 refresh_title: matches!(event["type"].as_str(), Some("chat:sync" | "chat:summary")),
                                 run_status: status.clone(),
                                 terminal: matches!(event["type"].as_str(), Some("chat:done" | "chat:error")),
+                                rejected: event["rejectedMessageId"].as_str().map(String::from).into_iter().collect(),
                                 prior_activity: vec![],
                             })
                             .await
@@ -638,6 +651,7 @@ impl Workspace {
                             refresh_title: false,
                             run_status: status.clone(),
                             terminal: false,
+                            rejected: vec![],
                             prior_activity: vec![],
                         })
                         .await
@@ -755,6 +769,31 @@ impl Workspace {
             self.refresh_chat_title(index);
         }
         let chat = &mut self.conversations[index];
+        let mut restored = false;
+        for id in update.rejected {
+            if let Some(position) = chat
+                .transcript
+                .pending
+                .iter()
+                .position(|row| row.message.id == id)
+            {
+                let echo = chat.transcript.pending.remove(position);
+                if chat.input.content().is_empty() && chat.images.is_empty() {
+                    chat.input.set_content(&echo.message.content);
+                    restored = true;
+                    chat.images = echo
+                        .message
+                        .images
+                        .iter()
+                        .flatten()
+                        .map(Into::into)
+                        .collect();
+                }
+                chat.error = Some(
+                    "Message was not accepted. Check the conversation before retrying.".into(),
+                );
+            }
+        }
         chat.connection_error = update.notice.take();
         chat.commands = update.commands.take();
         for (status, terminal) in update.prior_activity {
@@ -779,6 +818,9 @@ impl Workspace {
             }
         }
         if let Some(queue) = update.queue.take() {
+            chat.transcript
+                .pending
+                .retain(|echo| !queue.iter().any(|item| item["id"] == echo.message.id));
             chat.queue = queue;
             if chat.queue_editor.as_ref().is_some_and(|(id, _)| {
                 !chat
@@ -788,6 +830,9 @@ impl Workspace {
             }) {
                 chat.queue_editor = None;
             }
+        }
+        if restored {
+            self.draft_changed(index);
         }
     }
 }

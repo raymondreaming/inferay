@@ -332,7 +332,7 @@ impl ChatRuntime {
             Err(error) => {
                 self.emit(
                     &session,
-                    json!({"type":"chat:error", "paneId":pane, "error":error}),
+                    json!({"type":"chat:error", "paneId":pane, "rejectedMessageId":id, "error":error}),
                 )
                 .await
             }
@@ -374,7 +374,7 @@ impl ChatRuntime {
                         chained_steps = steps;
                     }
                     Err(error) => {
-                        self.emit(&session, json!({"type":"chat:error", "paneId":input.pane_id, "error":format!("Command expansion failed: {error}")})).await;
+                        self.emit(&session, json!({"type":"chat:error", "paneId":input.pane_id, "rejectedMessageId":input.client_message_id, "error":format!("Command expansion failed: {error}")})).await;
                         return;
                     }
                 }
@@ -429,7 +429,10 @@ impl ChatRuntime {
                         .flatten()
                 };
                 if let Some(handle) = steer_handle {
-                    let message_id = Uuid::new_v4().to_string();
+                    let message_id = input
+                        .client_message_id
+                        .clone()
+                        .unwrap_or_else(|| Uuid::new_v4().to_string());
                     let display = input
                         .display_text
                         .clone()
@@ -499,9 +502,10 @@ impl ChatRuntime {
                         .await
                     {
                         drop(state);
-                        self.emit_system(
+                        self.emit_system_for_submission(
                             &session,
                             &format!("Message could not be queued: {error}"),
+                            input.client_message_id.as_deref(),
                         )
                         .await;
                         return;
@@ -2012,6 +2016,16 @@ impl ChatRuntime {
     }
 
     async fn emit_system(&self, session: &Arc<Mutex<ChatSession>>, message: &str) {
+        self.emit_system_for_submission(session, message, None)
+            .await;
+    }
+
+    async fn emit_system_for_submission(
+        &self,
+        session: &Arc<Mutex<ChatSession>>,
+        message: &str,
+        rejected: Option<&str>,
+    ) {
         let pane = {
             let mut state = session.lock().await;
             state.message_buffer.push_system(message);
@@ -2019,7 +2033,7 @@ impl ChatRuntime {
         };
         self.emit(
             session,
-            json!({"type":"chat:system", "paneId":pane, "message":message}),
+            json!({"type":"chat:system", "paneId":pane, "message":message, "rejectedMessageId":rejected}),
         )
         .await;
     }

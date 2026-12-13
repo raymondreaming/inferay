@@ -13,6 +13,20 @@ pub struct Row {
 }
 
 impl Row {
+    pub fn outgoing(text: &str, images: &[std::path::PathBuf]) -> Self {
+        let paths = images
+            .iter()
+            .map(|path| path.to_string_lossy().into_owned())
+            .collect();
+        let message = ChatTranscriptMessage::user(text, Some(paths));
+        Self {
+            generation: next_generation(),
+            rich: Arc::new(RichText::message(&message, &crate::syntax::current_theme())),
+            message: Arc::new(message),
+            progress: None,
+        }
+    }
+
     fn ends_response(&self) -> bool {
         self.message.role == "user"
             || (self.message.id.starts_with("hook:")
@@ -173,6 +187,8 @@ impl PreparedTranscript {
 }
 
 pub struct Transcript {
+    // Local echoes never participate in server offsets, history or replay.
+    pub pending: Vec<Row>,
     rows: Vec<Row>,
     total: usize,
     last_visible: Option<usize>,
@@ -192,6 +208,7 @@ impl Transcript {
     pub fn new() -> Self {
         Self {
             rows: vec![],
+            pending: vec![],
             total: 0,
             last_visible: None,
             steps: vec![],
@@ -299,6 +316,12 @@ impl Transcript {
             start <= self.rows.len(),
             "transcript suffix requires its admitted prefix"
         );
+        self.pending.retain(|echo| {
+            !prepared
+                .rows
+                .iter()
+                .any(|row| row.message.id == echo.message.id)
+        });
         let old = &self.rows[start..];
         let prefix_preserved = old.len() <= prepared.rows.len()
             && old

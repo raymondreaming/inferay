@@ -463,3 +463,23 @@ fn first_live_messages_are_visible_after_an_empty_transcript() {
     assert!(bounds(&rt, &transcript_key(0))[3] > 100.);
     assert!(rect(&rt, &row_key(0, "help")).is_some());
 }
+
+#[test]
+fn outgoing_bubble_is_visible_on_first_frame_and_replaced_by_id() {
+    let _serial = serial();
+    let mut rt = runtime(workspace(), (900., 700.));
+    let echo = crate::transcript::Row::outgoing("same text", &[]);
+    let id = echo.message.id.clone();
+    let confirmed = (*echo.message).clone();
+    rt.update(move |state, _| state.conversations[0].transcript.pending.push(echo));
+    rt.frame(1. / 60.);
+    let key = format!("user-bubble-{id}");
+    assert!(bounds(&rt, &key)[3] > 0.);
+    let other = ChatTranscriptMessage::user("same text", None);
+    rt.update(|state, _| publish(state, std::slice::from_ref(&other)));
+    assert_eq!(rt.state.conversations[0].transcript.pending.len(), 1);
+    rt.update(|state, _| publish(state, &[other, confirmed]));
+    settle(&mut rt);
+    assert!(rt.state.conversations[0].transcript.pending.is_empty());
+    assert!(bounds(&rt, &key)[3] > 0.);
+}

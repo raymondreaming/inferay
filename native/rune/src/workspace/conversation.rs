@@ -95,7 +95,11 @@ impl Workspace {
                     }),
             );
         }
-        if chat.transcript.rows().is_empty() && !chat.loading && chat.error.is_none() {
+        if chat.transcript.rows().is_empty()
+            && chat.transcript.pending.is_empty()
+            && !chat.loading
+            && chat.error.is_none()
+        {
             header = header.child(
                 col()
                     .justify_center()
@@ -135,31 +139,44 @@ impl Workspace {
             )
             .virtual_rows_version(chat.transcript.revision())
             .virtual_rows_append_only();
-        let mut pane = col()
-            .key(format!("transcript-pane-{index}"))
-            .grow(1.)
-            .min_h(0.)
-            .w_full()
-            .pb(ui(8.))
-            .child(header)
-            .child(
-                col()
-                    .key(transcript_key(index))
-                    .grow(1.)
-                    .min_h(0.)
-                    .w_full()
-                    .scroll(rune::ScrollSpec { stick_bottom: true })
-                    .on_at_bottom(move |_: &mut Workspace, at| {
-                        DETACHED.with_borrow_mut(|detached| {
-                            if at {
-                                detached.remove(&index);
-                            } else {
-                                detached.insert(index);
-                            }
+        let mut pane =
+            col()
+                .key(format!("transcript-pane-{index}"))
+                .grow(1.)
+                .min_h(0.)
+                .w_full()
+                .pb(ui(8.))
+                .child(header)
+                .child(
+                    col()
+                        .key(transcript_key(index))
+                        .grow(1.)
+                        .min_h(0.)
+                        .w_full()
+                        .scroll(rune::ScrollSpec { stick_bottom: true })
+                        .on_at_bottom(move |_: &mut Workspace, at| {
+                            DETACHED.with_borrow_mut(|detached| {
+                                if at {
+                                    detached.remove(&index);
+                                } else {
+                                    detached.insert(index);
+                                }
+                            })
                         })
-                    })
-                    .child(rows),
-            );
+                        .child(rows)
+                        .children(chat.transcript.pending.iter().map(|echo| {
+                            col()
+                                .key(format!("outgoing-{}", echo.message.id))
+                                .w_full()
+                                .max_w(ui(624.))
+                                .px(ui(12.))
+                                .self_center()
+                                .child(Self::user_message(echo))
+                                .child(row().justify_end().child(
+                                    Ink::small().hex(crate::colors::INK_MUTED).text("Sending…"),
+                                ))
+                        })),
+                );
         if count > 0 && !following(index) {
             pane = pane.child(
                 crate::ui::swap_fill(

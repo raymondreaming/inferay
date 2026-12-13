@@ -322,6 +322,7 @@ fn enter_sends_follow_up_without_stopping_the_active_turn() {
         assert_eq!(command.message["paneId"], expected_pane);
         assert_eq!(command.message["text"], "follow up");
         command.completed.send(Ok(())).unwrap();
+        command.message["messageId"].as_str().unwrap().to_owned()
     });
     let mut view = Workspace::empty();
     view.profile = profile.path().to_owned();
@@ -340,8 +341,9 @@ fn enter_sends_follow_up_without_stopping_the_active_turn() {
     rt.key(rune::Key::Enter.into());
     rt.frame(1. / 60.);
     run_until(&mut rt, |view| !view.conversations[0].sending);
-    RUNTIME.block_on(received).unwrap();
+    let id = RUNTIME.block_on(received).unwrap();
     let chat = &rt.state.conversations[0];
+    assert_eq!(chat.transcript.pending[0].message.id, id);
     assert!(chat.run.is_loading);
     assert!(chat.error.is_none(), "{:?}", chat.error);
     assert!(chat.input.content().is_empty());
@@ -455,4 +457,47 @@ fn a_cleared_box_replaces_a_draft_left_by_an_earlier_run() {
         );
         std::thread::sleep(std::time::Duration::from_millis(50));
     }
+}
+
+#[test]
+fn send_click_paints_before_transport_and_disconnect_restores_draft() {
+    let _serial = serial();
+    let profile = tempfile::tempdir().unwrap();
+    let workspace = AgentWorkspace::new("codex");
+    std::fs::write(
+        profile.path().join("agent-state.json"),
+        serde_json::to_vec(&workspace).unwrap(),
+    )
+    .unwrap();
+    let mut view = Workspace::empty();
+    view.profile = profile.path().to_owned();
+    with_backend(&mut view, connected(profile.path()));
+    let (commands, mut requests) = tokio::sync::mpsc::channel(1);
+    let chat = &mut view.conversations[0];
+    chat.pane = Some(workspace.selected_pane_id().unwrap().to_owned());
+    chat.commands = Some(commands);
+    chat.input.set_content("visible before transport");
+    view.track_draft(0, true);
+    let mut rt = crate::task::testing::view_runtime(view, (900., 700.));
+    rt.frame(1. / 60.);
+    let (x, y) = rt.find("chat-submit-0").unwrap();
+    rt.pointer_down(x, y);
+    rt.pointer_up(x, y);
+    rt.frame(1. / 60.);
+    let chat = &rt.state.conversations[0];
+    assert!(chat.input.content().is_empty());
+    let id = &chat.transcript.pending[0].message.id;
+    assert!(rt.find(&format!("user-bubble-{id}")).is_some());
+    let command = RUNTIME.block_on(async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), requests.recv())
+            .await
+            .unwrap()
+            .unwrap()
+    });
+    assert_eq!(command.message["messageId"], *id);
+    command.completed.send(Err("disconnected".into())).unwrap();
+    run_until(&mut rt, |view| !view.conversations[0].sending);
+    let chat = &rt.state.conversations[0];
+    assert!(chat.transcript.pending.is_empty());
+    assert_eq!(chat.input.content(), "visible before transport");
 }
