@@ -1635,14 +1635,16 @@ impl ChatRuntime {
                     _ => AgentKind::Claude,
                 };
                 let binary = self.resolver.resolve_agent_binary(kind);
-                let mut environment = self.resolver.create_agent_env(kind);
-                if let Some(account) = crate::agent_account::saved_accounts(&self.client_storage)
+                let profile = crate::agent_account::saved_accounts(&self.client_storage)
                     .await
                     .into_iter()
-                    .find(|saved| saved.id == account)
-                {
-                    crate::agent_account::sign_in_as(&mut environment, kind, &account.folder);
-                }
+                    .find(|saved| saved.id == account && saved.kind.as_str() == kind.as_str());
+                let environment = match profile {
+                    Some(profile) => self
+                        .resolver
+                        .account_env(kind, &profile.id, &profile.folder),
+                    None => self.resolver.create_agent_env(kind),
+                };
                 let mut protocol = AgentProtocolContext::new(invocation.cwd.clone());
                 protocol.reference_paths = invocation.reference_paths.clone();
                 protocol.session_id = invocation.session_id.clone();

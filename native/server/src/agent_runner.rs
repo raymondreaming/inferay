@@ -557,6 +557,7 @@ pub(crate) struct LiveClaude {
     binary: PathBuf,
     /// The account folder it signed in with, when not the default.
     config_dir: Option<OsString>,
+    mcp_overrides: std::collections::HashMap<String, bool>,
     cwd: PathBuf,
     model: Option<String>,
     reasoning_level: Option<String>,
@@ -631,6 +632,7 @@ impl LiveClaude {
             pid,
             binary: run.binary.to_owned(),
             config_dir: claude_config_dir(run),
+            mcp_overrides: crate::agent_mcp::overrides(run.env),
             cwd: run.invocation.cwd.clone(),
             model: run.invocation.model.clone(),
             reasoning_level: run.invocation.reasoning_level.clone(),
@@ -648,6 +650,7 @@ impl LiveClaude {
         let invocation = run.invocation;
         self.binary == run.binary
             && self.config_dir == claude_config_dir(run)
+            && self.mcp_overrides == crate::agent_mcp::overrides(run.env)
             && self.cwd == invocation.cwd
             && self.model == invocation.model
             && self.reasoning_level == invocation.reasoning_level

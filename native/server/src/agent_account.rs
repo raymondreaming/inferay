@@ -110,7 +110,7 @@ pub(crate) fn sign_in_as(env: &mut HashMap<OsString, OsString>, kind: AgentKind,
     }
 }
 
-fn home_variable(kind: AgentKind) -> Option<&'static str> {
+pub(crate) fn home_variable(kind: AgentKind) -> Option<&'static str> {
     match kind {
         AgentKind::Claude => Some("CLAUDE_CONFIG_DIR"),
         AgentKind::Codex => Some("CODEX_HOME"),
@@ -437,7 +437,7 @@ fn start_login(state: &ServerState, account: ProviderAccount) {
 }
 
 /// An added account, or the provider's default one for an empty id.
-async fn find(
+pub(super) async fn find(
     state: &ServerState,
     kind: WorkspaceAgentKind,
     id: &str,

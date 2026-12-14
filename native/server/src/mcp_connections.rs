@@ -1,7 +1,9 @@
 use crate::{ServerState, agent_runner};
 use inferay_core::agent_kind::AgentKind;
+use inferay_core::provider_config::{ProviderAccount, WorkspaceAgentKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::HashMap;
 use std::{
     sync::{Arc, Mutex},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -32,12 +34,39 @@ pub(crate) struct McpConnection {
     can_toggle: bool,
 }
 
-pub(crate) type Connections = Arc<Mutex<[McpProviderStatus; 2]>>;
+pub(crate) type Connections = Arc<Mutex<HashMap<(AgentKind, String), McpProviderStatus>>>;
 
-pub(crate) fn status(state: &ServerState, kind: AgentKind, refresh: bool) -> McpProviderStatus {
-    let index = if kind == AgentKind::Codex { 0 } else { 1 };
+pub(super) async fn profile(
+    state: &ServerState,
+    kind: AgentKind,
+    id: &str,
+) -> Result<ProviderAccount, crate::ApiError> {
+    crate::agent_account::find(
+        state,
+        match kind {
+            AgentKind::Claude => WorkspaceAgentKind::Claude,
+            AgentKind::Codex => WorkspaceAgentKind::Codex,
+            AgentKind::Afk => {
+                return Err(crate::api_error(
+                    crate::StatusCode::BAD_REQUEST,
+                    "Unknown provider",
+                ));
+            }
+        },
+        id,
+    )
+    .await
+}
+
+pub(crate) fn status(
+    state: &ServerState,
+    kind: AgentKind,
+    account: ProviderAccount,
+    refresh: bool,
+) -> McpProviderStatus {
+    let key = (kind, account.id.clone());
     let mut statuses = state.mcp_connections.lock().expect("MCP status lock");
-    let status = &mut statuses[index];
+    let status = statuses.entry(key.clone()).or_default();
     if !status.checking && (refresh || status.checked_at.is_none()) {
         status.checking = true;
         let statuses = Arc::clone(&state.mcp_connections);
@@ -45,8 +74,8 @@ pub(crate) fn status(state: &ServerState, kind: AgentKind, refresh: bool) -> Mcp
         let cwd = state.allowed_paths.project_root().to_path_buf();
         tokio::spawn(async move {
             let binary = resolver.resolve_agent_binary(kind);
-            let env = resolver.create_agent_env(kind);
-            let overrides = resolver.mcp_overrides(kind);
+            let env = resolver.account_env(kind, &account.id, &account.folder);
+            let overrides = crate::agent_mcp::overrides(&env);
             let result = match kind {
                 AgentKind::Codex => agent_runner::inspect_codex_mcp(&binary, &cwd, &env, None)
                     .await
@@ -84,7 +113,9 @@ pub(crate) fn status(state: &ServerState, kind: AgentKind, refresh: bool) -> Mcp
                 }
             };
             let mut statuses = statuses.lock().expect("MCP status lock");
-            let status = &mut statuses[index];
+            let Some(status) = statuses.get_mut(&key) else {
+                return;
+            };
             status.checking = false;
             status.checked_at = Some(
                 SystemTime::now()
@@ -258,12 +289,16 @@ fn inventories_distinguish_authentication_from_loaded_tools_and_keep_secrets_pri
 pub(crate) struct McpAction {
     #[ts(type = "'codex' | 'claude'")]
     provider: String,
+    #[serde(default)]
+    account: String,
+    url: Option<String>,
     name: String,
     action: McpOperation,
 }
 #[derive(Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 enum McpOperation {
+    Add,
     Connect,
     Reconnect,
     Disable,
@@ -272,12 +307,93 @@ enum McpOperation {
 pub(super) async fn act(state: &ServerState, request: axum::extract::Request) -> crate::ApiResult {
     let input: McpAction = crate::api_body(request).await?;
     use crate::{StatusCode, api_error};
-    let (kind, index) = match input.provider.as_str() {
-        "codex" => (AgentKind::Codex, 0),
-        "claude" => (AgentKind::Claude, 1),
+    let kind = match input.provider.as_str() {
+        "codex" => AgentKind::Codex,
+        "claude" => AgentKind::Claude,
         _ => return Err(api_error(StatusCode::BAD_REQUEST, "Unknown agent provider")),
     };
-    let server = state.mcp_connections.lock().expect("MCP status lock")[index]
+    let account = profile(state, kind, &input.account).await?;
+    let binary = state.agent_command_resolver.resolve_agent_binary(kind);
+    let launch = |args: Vec<&str>| {
+        let mut command = vec![binary.to_string_lossy().into_owned()];
+        if !account.folder.is_empty() {
+            command.insert(
+                0,
+                format!(
+                    "{}={}",
+                    crate::agent_account::home_variable(kind).unwrap(),
+                    account.folder
+                ),
+            );
+        }
+        command.extend(args.into_iter().map(str::to_owned));
+        command
+    };
+    let key = (kind, account.id.clone());
+    let inventory = state
+        .mcp_connections
+        .lock()
+        .expect("MCP status lock")
+        .get(&key)
+        .cloned()
+        .unwrap_or_default();
+    if inventory.checking || inventory.checked_at.is_none() || inventory.error.is_some() {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "Refresh connections before changing this server",
+        ));
+    }
+    if matches!(input.action, McpOperation::Add) {
+        let name = input.name.trim();
+        let url = input.url.as_deref().unwrap_or_default().trim();
+        if name.is_empty()
+            || name.len() > 80
+            || name.starts_with('-')
+            || !name
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+            || ["inferay", "gitkraken"]
+                .iter()
+                .any(|n| name.eq_ignore_ascii_case(n))
+            || inventory
+                .servers
+                .iter()
+                .any(|s| s.name.eq_ignore_ascii_case(name))
+            || !reqwest::Url::parse(url).is_ok_and(|u| {
+                u.scheme() == "https"
+                    && u.host().is_some()
+                    && u.username().is_empty()
+                    && u.password().is_none()
+                    && u.query().is_none()
+                    && u.fragment().is_none()
+            })
+            || url.chars().any(char::is_control)
+        {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "Use a unique server name and an HTTPS address without credentials or query parameters.",
+            ));
+        }
+        let command = launch(if kind == AgentKind::Claude {
+            vec![
+                "mcp",
+                "add",
+                "--scope",
+                "user",
+                "--transport",
+                "http",
+                name,
+                url,
+            ]
+        } else {
+            vec!["mcp", "add", name, "--url", url]
+        });
+        open_cli(&command).await?;
+        return Ok(
+            serde_json::json!({"message":"Finish setup in Terminal, then refresh this account."}),
+        );
+    }
+    let server = inventory
         .servers
         .iter()
         .find(|server| server.name == input.name)
@@ -294,16 +410,10 @@ pub(super) async fn act(state: &ServerState, request: axum::extract::Request) ->
             "This connection is managed by the provider or Inferay policy",
         ));
     }
-    if state.mcp_connections.lock().expect("MCP status lock")[index].checking {
-        return Err(api_error(
-            StatusCode::CONFLICT,
-            "Wait for the current connection check to finish",
-        ));
-    }
     let enabled = !matches!(input.action, McpOperation::Disable);
     state
         .agent_command_resolver
-        .set_mcp_enabled(kind, &input.name, enabled)?;
+        .set_mcp_enabled(kind, &account.id, &input.name, enabled)?;
     if enabled && server.status == "Needs sign-in" && input.name.starts_with("claude.ai ") {
         return Ok(serde_json::json!({
             "message": "Connect this service in Claude, then refresh connections.",
@@ -311,17 +421,37 @@ pub(super) async fn act(state: &ServerState, request: axum::extract::Request) ->
         }));
     }
     let message = if enabled && server.status == "Needs sign-in" {
-        crate::native_app::open_terminal_command(
-            &state.agent_command_resolver.resolve_agent_binary(kind),
-            &["mcp", "login", "--", &input.name],
-        )
-        .await?;
+        open_cli(&launch(vec!["mcp", "login", "--", &input.name])).await?;
         "Complete sign-in in the browser or terminal, then refresh connections."
     } else if enabled {
         "Reconnecting. Changes apply to the next chat turn."
     } else {
         "Disabled in Inferay. This takes effect on the next chat turn."
     };
-    status(state, kind, true);
+    status(state, kind, account, true);
     Ok(serde_json::json!({"message":message}))
+}
+
+async fn open_cli(command: &[String]) -> Result<(), String> {
+    #[cfg(unix)]
+    {
+        crate::native_app::open_terminal_command(
+            std::path::Path::new("/usr/bin/env"),
+            &command.iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+        .await?;
+        Ok(())
+    }
+    #[cfg(not(unix))]
+    {
+        if command[0].starts_with("CLAUDE_CONFIG_DIR=") || command[0].starts_with("CODEX_HOME=") {
+            return Err("Run this account’s MCP setup in its own terminal.".into());
+        }
+        crate::native_app::open_terminal_command(
+            std::path::Path::new(&command[0]),
+            &command[1..].iter().map(String::as_str).collect::<Vec<_>>(),
+        )
+        .await?;
+        Ok(())
+    }
 }

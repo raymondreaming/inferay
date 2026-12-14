@@ -172,10 +172,20 @@ impl AgentCommandResolver {
     }
 
     pub fn create_agent_env(&self, kind: AgentKind) -> HashMap<OsString, OsString> {
+        self.account_env(kind, "", "")
+    }
+
+    pub(crate) fn account_env(
+        &self,
+        kind: AgentKind,
+        id: &str,
+        folder: &str,
+    ) -> HashMap<OsString, OsString> {
         let mut environment: HashMap<_, _> = std::env::vars_os().collect();
+        crate::agent_account::sign_in_as(&mut environment, kind, folder);
         environment.insert(
             "INFERAY_MCP_OVERRIDES".into(),
-            serde_json::to_string(&self.mcp_overrides(kind))
+            serde_json::to_string(&self.mcp_overrides(kind, id))
                 .expect("MCP preferences serialize")
                 .into(),
         );
@@ -211,24 +221,26 @@ impl AgentCommandResolver {
         environment
     }
 
-    pub fn mcp_overrides(&self, kind: AgentKind) -> HashMap<String, bool> {
-        self.mcp_preferences
-            .lock()
-            .expect("MCP preferences lock")
-            .get(kind.as_str())
-            .cloned()
-            .unwrap_or_default()
+    fn mcp_overrides(&self, kind: AgentKind, id: &str) -> HashMap<String, bool> {
+        let preferences = self.mcp_preferences.lock().expect("MCP preferences lock");
+        // Preserve existing provider-wide decisions as a read-only baseline.
+        let mut values = preferences.get(kind.as_str()).cloned().unwrap_or_default();
+        if let Some(saved) = preferences.get(&format!("{}:{id}", kind.as_str())) {
+            values.extend(saved.clone());
+        }
+        values
     }
 
     pub fn set_mcp_enabled(
         &self,
         kind: AgentKind,
+        id: &str,
         name: &str,
         enabled: bool,
     ) -> Result<(), String> {
         let mut preferences = self.mcp_preferences.lock().expect("MCP preferences lock");
         let mut next = preferences.clone();
-        next.entry(kind.as_str().into())
+        next.entry(format!("{}:{id}", kind.as_str()))
             .or_default()
             .insert(name.into(), enabled);
         crate::json_file::write(&self.mcp_preferences_path, &next)?;
@@ -289,18 +301,28 @@ fn mcp_controls_persist_per_provider_and_feed_agent_launches() {
     let path = root.path().join("mcp-preferences.json");
     let resolver = AgentCommandResolver::new(root.path(), path.clone());
     resolver
-        .set_mcp_enabled(AgentKind::Codex, "linear", false)
+        .set_mcp_enabled(AgentKind::Codex, "", "linear", false)
         .unwrap();
     resolver
-        .set_mcp_enabled(AgentKind::Claude, "linear", true)
+        .set_mcp_enabled(AgentKind::Claude, "", "linear", true)
+        .unwrap();
+    resolver
+        .set_mcp_enabled(AgentKind::Claude, "work", "linear", false)
         .unwrap();
     let restored = AgentCommandResolver::new(root.path(), path);
+    let work = restored.account_env(AgentKind::Claude, "work", "/tmp/work");
+    assert_eq!(work[OsStr::new("CLAUDE_CONFIG_DIR")], "/tmp/work");
     assert_eq!(
-        restored.mcp_overrides(AgentKind::Codex).get("linear"),
+        crate::agent_mcp::overrides(&work).get("linear"),
+        Some(&false)
+    );
+    assert!(restored.mcp_overrides(AgentKind::Codex, "work").is_empty());
+    assert_eq!(
+        restored.mcp_overrides(AgentKind::Codex, "").get("linear"),
         Some(&false)
     );
     assert_eq!(
-        restored.mcp_overrides(AgentKind::Claude).get("linear"),
+        restored.mcp_overrides(AgentKind::Claude, "").get("linear"),
         Some(&true)
     );
     assert_eq!(

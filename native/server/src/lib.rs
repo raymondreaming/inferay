@@ -698,9 +698,12 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
                     ));
                 }
             };
+            let id = query_value(&request, "account").unwrap_or_default();
+            let profile = mcp_connections::profile(state, kind, &id).await?;
             Ok(json!(mcp_connections::status(
                 state,
                 kind,
+                profile,
                 query_value(&request, "refresh").as_deref() == Some("true")
             )))
         }
