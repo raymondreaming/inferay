@@ -126,7 +126,14 @@ pub(crate) fn status(
             match result {
                 Ok(mut servers) => {
                     for (name, enabled) in &overrides {
-                        if !enabled && !servers.iter().any(|server| &server.name == name) {
+                        if *enabled {
+                            continue;
+                        }
+                        if let Some(found) = servers.iter_mut().find(|server| &server.name == name)
+                        {
+                            found.status = "Disabled";
+                            found.tool_count = None;
+                        } else {
                             servers.push(McpConnection {
                                 name: name.clone(),
                                 status: "Disabled",
@@ -316,15 +323,15 @@ pub(super) async fn act(state: &ServerState, request: axum::extract::Request) ->
     let binary = state.agent_command_resolver.resolve_agent_binary(kind);
     let launch = |args: Vec<&str>| {
         let mut command = vec![binary.to_string_lossy().into_owned()];
+        let variable = crate::agent_account::home_variable(kind).expect("validated provider");
         if !account.folder.is_empty() {
-            command.insert(
-                0,
-                format!(
-                    "{}={}",
-                    crate::agent_account::home_variable(kind).unwrap(),
-                    account.folder
-                ),
-            );
+            command.insert(0, format!("{variable}={}", account.folder));
+        } else if let Ok(folder) = std::env::var(variable) {
+            command.insert(0, format!("{variable}={folder}"));
+        } else {
+            // A new terminal may otherwise inherit another profile from shell startup.
+            #[cfg(unix)]
+            command.splice(0..0, ["-u".into(), variable.into()]);
         }
         command.extend(args.into_iter().map(str::to_owned));
         command

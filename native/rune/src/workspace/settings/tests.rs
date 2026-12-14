@@ -165,7 +165,7 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
     }];
     view.default_config = inferay_core::provider_config::resolve(&json!({"agentKind": "claude"}));
     view.settings = true;
-    view.settings_state.page = "agents";
+    view.settings_state.page = "connections";
     view.settings_state.data.insert(
         "accounts",
         json!({"accounts":[
@@ -175,6 +175,14 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
     );
     let mut rt = runtime(view, (1200., 1600.));
     rt.frame(1. / 60.);
+    let click = |rt: &mut Runtime<Workspace>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+    };
+    click(&mut rt, "profile-claude-claude-aivre");
+    click(&mut rt, "manage-projects");
     let chip = "account-claude-aivre-project-aivre";
     let (x, y) = rt
         .find(chip)
@@ -198,6 +206,8 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
     // The default account lists the project too, and takes it back.
     rt.update(|s, _| s.set_project_account("aivre".into(), Some("claude-aivre".into())));
     rt.frame(1. / 60.);
+    click(&mut rt, "profile-claude-");
+    click(&mut rt, "manage-projects");
     let (x, y) = rt
         .find("account--project-aivre")
         .expect("the default account lists every project");
@@ -207,4 +217,50 @@ fn clicking_a_project_under_an_account_starts_its_chats_there() {
     rt.pointer_up(x, y);
     rt.frame(1. / 60.);
     assert!(!rt.state.project_accounts.contains_key("aivre"));
+}
+
+#[test]
+fn switching_accounts_clears_connection_controls_and_unsubmitted_setup() {
+    let profile = tempfile::tempdir().unwrap();
+    let mut view = workspace(profile.path());
+    view.settings = true;
+    view.settings_state.page = "connections";
+    view.settings_state.data.insert(
+        "accounts",
+        json!({"accounts":[
+            {"id":"","kind":"claude","email":"personal@example.com","signedIn":true},
+            {"id":"team","kind":"claude","email":"work@example.com","signedIn":true},
+            {"id":"","kind":"codex","name":"Codex","signedIn":true}
+        ]}),
+    );
+    let mut rt = runtime(view, (1024., 900.));
+    let click = |rt: &mut Runtime<Workspace>, key: &str| {
+        let (x, y) = rt.find(key).unwrap_or_else(|| panic!("missing {key}"));
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        rt.frame(1. / 60.);
+    };
+    click(&mut rt, "profile-claude-team");
+    rt.update(|s, _| {
+        s.settings_state.inventory =
+            json!({"servers":[{"name":"linear","canToggle":true,"status":"Connected"}]})
+    });
+    rt.frame(1. / 60.);
+    assert!(rt.find("disable-mcp-0").is_some());
+    assert!(rt.find("connect-mcp-0").is_none());
+    click(&mut rt, "add-mcp");
+    assert!(rt.find("linear-preset").is_none());
+    click(&mut rt, "profile-claude-");
+    assert!(rt.find("disable-mcp-0").is_none());
+    click(&mut rt, "add-mcp");
+    click(&mut rt, "linear-preset");
+    assert_eq!(rt.state.settings_state.text("server-name"), "linear");
+    click(&mut rt, "profile-claude-team");
+    assert!(rt.find("confirm-mcp").is_none());
+    assert!(rt.state.settings_state.text("server-url").is_empty());
+    click(&mut rt, "profile-codex-");
+    assert_eq!(
+        rt.state.settings_state.connection,
+        Some(("codex".into(), String::new()))
+    );
 }

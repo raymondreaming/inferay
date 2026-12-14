@@ -47,16 +47,16 @@ static SECTIONS: &[Section] = &[
         "Agents",
         "Agents",
         &icons::SPARKLES,
-        "The provider, model and instructions every new chat starts with, and your accounts.",
-        &["agents", "accounts"],
+        "Defaults and instructions for new chats.",
+        &["agents"],
     ),
     (
         "connections",
         "Agents",
         "Connections",
         &icons::WRENCH,
-        "The MCP tools your agents can use, and your GitHub account.",
-        &["mcp", "github"],
+        "Choose an account to manage its projects and MCP tools.",
+        &["accounts", "github"],
     ),
     (
         "skills",
@@ -98,8 +98,11 @@ pub(crate) struct State {
     mutation: Option<Task>,
     menu: Option<&'static str>,
     /// The project whose account menu is open.
-    project_menu: Option<String>,
-    /// The provider an added account signs in to.
+    connection: Option<(String, String)>,
+    inventory: Value,
+    inventory_task: Option<Task>,
+    assigning: bool,
+    adding_server: bool,
     skill: Option<String>,
     delete_skill: bool,
     database: String,
@@ -117,6 +120,8 @@ impl State {
     pub(crate) fn new() -> Self {
         let fields = [
             ("search", "Search settings"),
+            ("server-name", "Server name"),
+            ("server-url", "https://example.com/mcp"),
             ("instructions", "Global agent instructions"),
             ("folder", "~/path/to/folder"),
             ("skill-search", "Find a skill…"),
@@ -143,7 +148,11 @@ impl State {
             poll: None,
             mutation: None,
             menu: None,
-            project_menu: None,
+            connection: None,
+            inventory: Value::Null,
+            inventory_task: None,
+            assigning: false,
+            adding_server: false,
             skill: None,
             delete_skill: false,
             database: "projects".into(),
@@ -228,6 +237,7 @@ impl Workspace {
             self.load_settings(false);
         } else if !open && self.settings {
             self.settings_state.tasks.clear();
+            self.select_connection(None);
             self.settings_state.poll = None;
             self.settings_state.loading = false;
             for input in self.settings_state.fields.values_mut() {
@@ -248,12 +258,59 @@ impl Workspace {
         if page == self.settings_state.page {
             return;
         }
+        self.select_connection(None);
         let state = &mut self.settings_state;
         state.page = page;
         state.menu = None;
         state.error = None;
         state.notice = None;
         self.load_settings(false);
+    }
+
+    fn select_connection(&mut self, account: Option<(String, String)>) {
+        let state = &mut self.settings_state;
+        state.connection = account;
+        state.inventory = Value::Null;
+        state.inventory_task = None;
+        state.assigning = false;
+        state.adding_server = false;
+        state.set_text("server-name", "");
+        state.set_text("server-url", "");
+        state.error = None;
+        state.notice = None;
+        if state.connection.is_some() {
+            self.check_connections(true);
+        }
+    }
+
+    fn check_connections(&mut self, refresh: bool) {
+        let Some((kind, id)) = self.settings_state.connection.clone() else {
+            return;
+        };
+        let Some(backend) = self.backend.get().cloned() else {
+            return;
+        };
+        let encoded = url::form_urlencoded::byte_serialize(id.as_bytes()).collect::<String>();
+        let path = format!("/api/agents/mcp-status?provider={kind}&account={encoded}");
+        self.settings_state.inventory = json!({"checking":true});
+        self.settings_state.inventory_task = Some(crate::task::spawn(
+            async move {
+                let mut response = backend
+                    .request(Method::GET, &format!("{path}&refresh={refresh}"), None)
+                    .await?;
+                while response["checking"] == true {
+                    tokio::time::sleep(std::time::Duration::from_millis(900)).await;
+                    response = backend.request(Method::GET, &path, None).await?;
+                }
+                Ok::<_, anyhow::Error>(response)
+            },
+            move |s: &mut Workspace, result, _| {
+                if s.settings_state.connection.as_ref() == Some(&(kind, id)) {
+                    s.settings_state.inventory =
+                        result.unwrap_or_else(|err| json!({"error":err.to_string()}));
+                }
+            },
+        ));
     }
 
     fn load_settings(&mut self, refresh: bool) {
@@ -332,26 +389,15 @@ async fn fetch_part(backend: &Backend, part: &'static str, refresh: bool) -> any
                 "repoError": repos.err().map(|e| e.to_string())
             })
         }
-        "mcp" => {
-            let (claude, codex) = tokio::try_join!(
-                get(if refresh {
-                    "/api/agents/mcp-status?provider=claude&refresh=true"
-                } else {
-                    "/api/agents/mcp-status?provider=claude"
-                }),
-                get(if refresh {
-                    "/api/agents/mcp-status?provider=codex&refresh=true"
-                } else {
-                    "/api/agents/mcp-status?provider=codex"
-                })
-            )?;
-            json!({"claude": claude, "codex": codex})
-        }
         "about" => {
             let (info, status) = tokio::try_join!(get("/api/app-info"), get("/api/native/update"))?;
             json!({"info": info, "status": status})
         }
-        "accounts" => get("/api/agents/accounts").await?,
+        "accounts" => {
+            let mut value = get("/api/agents/accounts").await?;
+            value["catalog"] = get("/api/native/provider-config").await?;
+            value
+        }
         "skills" => get("/api/prompts").await?,
         "database" => get("/api/databases").await?,
         "workspace" => get("/api/config/search-folders").await?,
@@ -362,12 +408,14 @@ async fn fetch_part(backend: &Backend, part: &'static str, refresh: bool) -> any
 impl Workspace {
     fn settings_loaded(&mut self, page: &'static str, refresh: bool, value: Value) {
         let state = &mut self.settings_state;
-        if page == "agents" {
+        if matches!(page, "agents" | "accounts") {
             self.accounts =
                 serde_json::from_value(value["catalog"]["accounts"].clone()).unwrap_or_default();
             self.default_config = inferay_core::provider_config::resolve(
                 &json!({"defaults": value["catalog"]["defaults"], "accounts": self.accounts}),
             );
+        }
+        if page == "agents" {
             state.populate(
                 "instructions",
                 value["context"]["global"]["instructions"]
@@ -376,8 +424,6 @@ impl Workspace {
             );
         }
         let checking = (page == "about" && value["status"]["status"] == "updating")
-            || page == "mcp"
-                && (value["claude"]["checking"] == true || value["codex"]["checking"] == true)
             || page == "accounts"
                 && value["accounts"]
                     .as_array()
@@ -416,6 +462,7 @@ impl Workspace {
         self.settings_state.error = None;
         self.settings_state.notice = None;
         let page = self.settings_state.page;
+        let mcp_action = path == "/api/agents/mcp-action";
         let saved_defaults = path == "/api/native/provider-config";
         let saved_skill = path.starts_with("/api/prompts");
         // Stored preferences show their new value in place; a notice above
@@ -430,6 +477,26 @@ impl Workspace {
                 s.settings_state.busy = false;
                 match result {
                     Ok(value) => {
+                        if mcp_action {
+                            if s.settings_state
+                                .connection
+                                .as_ref()
+                                .is_some_and(|(kind, id)| {
+                                    submitted["provider"] == *kind && submitted["account"] == *id
+                                })
+                            {
+                                if let Some(url) = value["url"].as_str() {
+                                    let _ = tx.open_url(url);
+                                }
+                                let state = &mut s.settings_state;
+                                state.adding_server = false;
+                                state.set_text("server-name", "");
+                                state.set_text("server-url", "");
+                                state.notice = value["message"].as_str().map(str::to_owned);
+                                s.check_connections(false);
+                            }
+                            return;
+                        }
                         if saved_defaults {
                             s.default_config = inferay_core::provider_config::resolve(
                                 &json!({"defaults": value, "accounts": s.accounts}),
@@ -463,7 +530,7 @@ impl Workspace {
                             s.settings_state.notice =
                                 Some(value["message"].as_str().unwrap_or("Saved").to_owned());
                         }
-                        if s.settings && page == s.settings_state.page {
+                        if !quiet && s.settings && page == s.settings_state.page {
                             s.load_settings(false);
                         }
                     }
