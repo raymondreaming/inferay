@@ -56,9 +56,7 @@ impl DiffRows {
             .active
             .is_some_and(|range| i >= range[0] && i < range[1])
         {
-            line = line
-                .border_sides([0., 0., 0., 2.], rgba(crate::colors::INK_MUTED))
-                .border_layout();
+            line = line.border_sides([0., 0., 0., 2.], rgba(crate::colors::INK_MUTED));
         }
         let Some(data) = &self.data else {
             return line;

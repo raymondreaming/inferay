@@ -286,6 +286,11 @@ fn space_wraps_changes_and_minimap_clicks_scroll_the_same_view() {
             },
         );
         assert_eq!(repo(&rt).diff_change, Some(expected));
+        for side in 0..2 {
+            let active = rect(&rt, &format!("diff-code-{side}-{row}")).unwrap();
+            let adjacent = rect(&rt, &format!("diff-code-{side}-{}", row + 1)).unwrap();
+            assert_eq!((active[0], active[2]), (adjacent[0], adjacent[2]));
+        }
         let lines = rect(&rt, "diff-lines").unwrap();
         let target = rect(&rt, &format!("diff-row-{row}")).expect("changed row is mounted");
         assert!(
