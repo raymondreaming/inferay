@@ -93,6 +93,71 @@ fn provider_question_fields_keep_separate_answers_and_stale_request_errors() {
 }
 
 #[test]
+fn repository_counts_fade_over_the_name_without_moving_the_row() {
+    let _serial = serial();
+    let mut view = Workspace::empty();
+    let name = "a-long-repository-name-that-wraps-in-the-sidebar";
+    view.projects[0].id = Some("project".into());
+    view.projects[0]
+        .repositories
+        .push((name.into(), "/app".into()));
+    let mut rt = view_runtime(view, (1000., 700.));
+    rt.frame(1. / 60.);
+    let title = |rt: &Runtime<Workspace>| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.text.as_deref() == Some(name))
+            .unwrap()
+            .rect
+    };
+    let original = title(&rt);
+    let close = rt.find("remove-repository-0").unwrap();
+    rt.update(|s, _| {
+        s.repository_stats.insert(
+            "/app".into(),
+            inferay_core::repository::GitChangeSummary {
+                files: 1,
+                additions: 12345,
+                deletions: 65432,
+            },
+        );
+    });
+    rt.frame(1. / 60.);
+    let opacity = |rt: &Runtime<Workspace>| {
+        let elements = rt.elements();
+        let [added, removed] = ["+12345", "−65432"].map(|text| {
+            elements
+                .iter()
+                .find(|e| e.text.as_deref() == Some(text) && e.rect[1] >= original[1])
+                .unwrap()
+        });
+        assert!(added.rect[0] + added.rect[2] <= removed.rect[0]);
+        assert!(removed.rect[0] + removed.rect[2] < close.0);
+        assert_eq!(added.opacity, removed.opacity);
+        added.opacity
+    };
+    assert_eq!(opacity(&rt), 0.);
+    let (x, y) = rt.find("repo-0").unwrap();
+    rt.pointer_move(x, y);
+    for _ in 0..3 {
+        rt.frame(1. / 60.);
+    }
+    let alpha = opacity(&rt);
+    assert!(alpha > 0. && alpha < 1., "{alpha}");
+    for _ in 0..10 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(opacity(&rt), 1.);
+    assert_eq!(title(&rt), original);
+    assert_eq!(rt.find("remove-repository-0"), Some(close));
+    rt.pointer_move(700., 500.);
+    for _ in 0..12 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(opacity(&rt), 0.);
+}
+
+#[test]
 fn repository_add_stays_visible_when_empty_or_populated() {
     let _serial = serial();
     let mut view = Workspace::empty();

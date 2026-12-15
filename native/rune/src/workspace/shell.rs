@@ -633,6 +633,37 @@ impl Workspace {
             // A repository row behaves as a chat row: one hover over the whole
             // row, the close button inside it.
             let selected = self.repository && self.repository_view.as_deref() == Some(path);
+            let mut title = col().grow(1.).min_w(0.).child(small.text(name.clone()));
+            if let Some(stats) = self.repository_stats.get(path) {
+                // Keep the counts out of layout so hovering never reflows the name.
+                title = title.child(
+                    row()
+                        .pin(Some(0.), Some(0.), Some(0.), Some(0.))
+                        .justify_end()
+                        .items_center()
+                        .inert()
+                        .group_opacity(0., 1.)
+                        .child(
+                            row()
+                                .gap(ui(6.))
+                                .px(ui(5.))
+                                .py(ui(2.))
+                                .radius(ui(4.))
+                                .fill(rgb(colors::RAISED))
+                                .child(
+                                    Ink::new(11.)
+                                        .color(rgb(0x4fbd83))
+                                        .line_text(format!("+{}", stats.additions)),
+                                )
+                                .child(
+                                    Ink::new(11.)
+                                        .color(rgb(0xdf6464))
+                                        .line_text(format!("−{}", stats.deletions)),
+                                ),
+                        ),
+                );
+            }
+            let fade = rune::Curve::tween(0.12, rune::Easing::EASE_OUT);
             let mut entry = row()
                 .key(key.clone())
                 .role("button")
@@ -640,7 +671,9 @@ impl Workspace {
                 .items_center()
                 .gap(ui(8.))
                 .px(ui(9.))
-                .h(ui(if peek { 28. } else { 32. }))
+                .min_h(ui(if peek { 28. } else { 32. }))
+                .hover_group_pointer()
+                .hover_motion(fade, fade)
                 .mb(ui(if peek { 1. } else { 3. }))
                 .radius(ui(6.))
                 .border(
@@ -654,7 +687,7 @@ impl Workspace {
                 .border_layout()
                 .cursor(rune::Cursor::Pointer)
                 .child(icon_sized(&icons::GIT_BRANCH, 13.))
-                .child(small.line_text(name.clone()).grow(1.).min_w(0.));
+                .child(title);
             entry = if selected {
                 crate::ui::swap_fill(
                     entry,
@@ -665,19 +698,6 @@ impl Workspace {
             } else {
                 entry.hover(rgba(crate::colors::FILL_HOVER))
             };
-            if let Some(stats) = self.repository_stats.get(path) {
-                entry = entry
-                    .child(
-                        Ink::new(11.)
-                            .color(rgb(0x4fbd83))
-                            .line_text(format!("+{}", stats.additions)),
-                    )
-                    .child(
-                        Ink::new(11.)
-                            .color(rgb(0xdf6464))
-                            .line_text(format!("−{}", stats.deletions)),
-                    );
-            }
             content = content.child(
                 entry
                     .child(
