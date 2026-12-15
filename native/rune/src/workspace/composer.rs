@@ -115,6 +115,8 @@ impl Workspace {
             let muted = Ink::new(10.).hex(crate::colors::INK_MUTED);
             let mut activity = row()
                 .key(format!("activity-time-{index}"))
+                .w_full()
+                .h(ui(16.))
                 .items_center()
                 .gap(ui(6.))
                 .min_w(0.)
@@ -156,21 +158,16 @@ impl Workspace {
                     muted
                         .line_text(text)
                         .key(format!("background-tasks-{index}"))
-                        .min_w(0.),
+                        .truncate_fade(),
                 );
             }
-            let slot = row()
-                .h(ui(16.))
-                .items_center()
-                .min_w(0.)
-                .child(activity.label(label.join(", ")));
             composer = composer.child(
                 row()
                     .key("chat-activity")
                     .items_center()
                     .h(ui(20.))
                     .pb(ui(4.))
-                    .child(slot),
+                    .child(activity.label(label.join(", "))),
             );
         }
         if !chat.images.is_empty() {

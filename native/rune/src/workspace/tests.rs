@@ -620,6 +620,20 @@ fn background_agents_keep_a_finished_chat_looking_busy() {
         "{texts:?}"
     );
     assert!(rt.find("project-beam-0").is_some(), "the tab glows");
+    rt.update(|s, _| {
+        s.conversations[0].run.background[0].description = "long command ".repeat(100);
+    });
+    rt.frame(1. / 60.);
+    let bounds = |key: &str| {
+        rt.elements()
+            .into_iter()
+            .find(|e| e.key.as_deref() == Some(key))
+            .unwrap()
+            .rect
+    };
+    let tasks = bounds("background-tasks-0");
+    let input = bounds("chat-input-shell-0");
+    assert!(tasks[2] > 0. && tasks[0] + tasks[2] <= input[0] + input[2]);
     rt.update(|s, _| s.conversations[0].run.background.clear());
     for _ in 0..3 {
         rt.frame(1. / 60.);
