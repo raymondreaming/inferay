@@ -18,6 +18,7 @@ pub struct ChatRunStatus {
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackgroundTask {
+    /// One line: a shell without its own description reports its whole script.
     pub description: String,
     /// Claude's task type: `local_agent` for a subagent, `local_bash` for a shell.
     pub kind: String,
@@ -34,7 +35,11 @@ impl BackgroundTask {
                 .into_iter()
                 .flatten()
                 .map(|task| Self {
-                    description: task["description"].as_str().unwrap_or_default().into(),
+                    description: task["description"]
+                        .as_str()
+                        .and_then(|text| text.trim().lines().next())
+                        .unwrap_or_default()
+                        .into(),
                     kind: task["task_type"].as_str().unwrap_or_default().into(),
                     start_time: task["start_time"].as_u64(),
                 })
@@ -129,6 +134,12 @@ mod tests {
             ..Default::default()
         };
         assert!(!status.is_loading && status.is_working());
+        let script = json!({"type":"system","subtype":"background_tasks_changed","tasks":[
+            {"task_type":"local_bash","description":"\ncd /repo; cat > t.rs <<'E'\n#[test]\nfn t() {}\nE"}]});
+        assert_eq!(
+            BackgroundTask::from_claude_event(&script).unwrap()[0].description,
+            "cd /repo; cat > t.rs <<'E'"
+        );
         let done = json!({"type":"system","subtype":"background_tasks_changed","tasks":[]});
         assert_eq!(BackgroundTask::from_claude_event(&done), Some(vec![]));
         let other = json!({"type":"system","subtype":"task_started","task_id":"a8d1"});
