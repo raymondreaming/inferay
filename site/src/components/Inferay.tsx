@@ -578,7 +578,7 @@ function Composer({ pane }: { pane: Pane }) {
 							type="button"
 							class="flex h-5 items-center gap-1 rounded-md px-1 text-[10px] font-medium text-inferay-muted-gray"
 						>
-							{pane.agent === "codex" ? "GPT-5.5" : "Opus 4.7"}
+							{pane.agent === "codex" ? "GPT-6.3 Astra" : "Opus 5.6"}
 							<Icons.Chevron />
 						</button>
 						{pane.agent === "codex" && (

@@ -9,8 +9,12 @@ fn resolved_reasoning(model: &str, level: &str) -> String {
 fn codex_reasoning_never_exceeds_the_selected_model() {
     assert_eq!(resolved_reasoning("gpt-6-sol", "ultra"), "ultra");
     assert_eq!(resolved_reasoning("gpt-6-luna", "ultra"), "max");
-    assert_eq!(resolved_reasoning("gpt-5.5", "ultra"), "xhigh");
-    assert_eq!(resolved_reasoning("gpt-5.5", "medium"), "medium");
+    assert_eq!(resolved_reasoning("gpt-6-sol", "persistent"), "ultra");
+    assert_eq!(
+        resolved_reasoning("gpt-6.3-astra", "persistent"),
+        "persistent"
+    );
+    assert_eq!(resolved_reasoning("gpt-6.3-astra", "medium"), "medium");
     assert_eq!(resolved_reasoning("gpt-6-sol", "unknown"), "low");
     assert_eq!(
         reasoning_levels_for("gpt-6-luna")
@@ -47,6 +51,8 @@ fn claude_chats_carry_their_own_reasoning_level() {
 fn models_show_under_their_short_names() {
     use inferay_core::provider_config::model_label;
     assert_eq!(model_label("claude", "claude-fable-5-2"), "Fable 5.2");
+    assert_eq!(model_label("claude", "claude-opus-5-6"), "Opus 5.6");
+    assert_eq!(model_label("claude", "claude-sonnet-5-6"), "Sonnet 5.6");
     assert_eq!(model_label("codex", "unknown-model"), "unknown-model");
 }
 
@@ -98,8 +104,8 @@ fn chats_keep_only_listed_accounts_of_their_own_provider() {
 fn current_codex_models_resolve_without_losing_model_or_effort() {
     for model in [
         "gpt-6.3-astra",
-        "gpt-6.2-sol",
         "gpt-6.2-astra",
+        "gpt-6.2-sol",
         "gpt-6.1-terra",
         "gpt-6.1-sol",
     ] {
@@ -111,6 +117,13 @@ fn current_codex_models_resolve_without_losing_model_or_effort() {
     assert_eq!(
         resolve(&json!({"agentKind": "codex"})).model,
         "gpt-6.3-astra"
+    );
+    let dropped =
+        resolve(&json!({"agentKind": "codex", "model": "gpt-5.5", "reasoningLevel": "high"}));
+    assert_eq!(
+        (dropped.model.as_str(), dropped.reasoning_level.as_str()),
+        ("gpt-6.3-astra", "high"),
+        "a model Codex no longer offers moves to the default and keeps its effort"
     );
     assert_ne!(
         inferay_core::provider_config::model_label("codex", "gpt-6.3-astra"),
