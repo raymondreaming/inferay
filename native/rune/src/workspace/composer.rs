@@ -231,6 +231,15 @@ impl Workspace {
                 && event.mods == rune::Mods::default()
                 && !edit.is_composing()
                 && edit.range() == (edit.text.len(), edit.text.len());
+            if edit.text.is_empty()
+                && !edit.is_composing()
+                && s.conversations[index].completion.menu["show"] != true
+                && matches!(event.key, rune::Key::Down)
+                && event.mods == rune::Mods::default()
+            {
+                s.select_chat_pane(index);
+                return s.chat_focus_key(event, tx);
+            }
             if edit.text.is_empty() && s.step_project_key(event, tx) {
                 return true;
             }

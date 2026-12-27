@@ -161,6 +161,7 @@ pub struct Workspace {
     pub(crate) sidebar_width: f32,
     pub(crate) zoom: crate::zoom::Zoom,
     pub(crate) sidebar_resize: Option<SidebarResize>,
+    pub(crate) chat_focus: bool,
     pub(crate) chat_width: f32,
     pub(crate) viewport: (f32, f32),
     pub(crate) dock_resize: Option<DockResize>,
@@ -294,6 +295,7 @@ impl Workspace {
             sidebar_width: 212.,
             zoom: crate::zoom::Zoom::default(),
             sidebar_resize: None,
+            chat_focus: false,
             chat_width: 1000.,
             viewport: (1280., 820.),
             dock_resize: None,
@@ -473,6 +475,7 @@ impl Workspace {
     pub(crate) fn select_project(&mut self, index: usize, tx: &mut Tx) {
         self.closed_projects
             .remove(self.projects[index].id.as_deref().unwrap_or(""));
+        self.chat_focus = false;
         self.project_picker = false;
         self.project = index;
         // Chats in other tabs are no longer on screen, so none of their message

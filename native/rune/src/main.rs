@@ -55,9 +55,13 @@ fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
         s.set_zoom(s.zoom.step(-1));
     } else if chord("mod+0").matches_tx(event, tx) {
         s.set_zoom(zoom::Zoom::default());
-    } else if s.step_project_key(event, tx) {
+    } else if tx.focused().is_none() && !s.repository && s.chat_focus_key(event, tx)
+        || s.step_project_key(event, tx)
+    {
     } else if matches!(event.key, rune::Key::Escape) {
-        if s.settings && s.menu.is_none() {
+        if s.chat_focus && !s.settings && s.menu.is_none() && s.quick_open.is_none() {
+            s.chat_focus = false;
+        } else if s.settings && s.menu.is_none() {
             s.set_settings(false);
         } else {
             s.menu = None;
