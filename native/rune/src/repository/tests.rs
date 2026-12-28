@@ -671,6 +671,50 @@ fn wait_for_graph(rt: &mut rune::Runtime<Workspace>) {
 }
 
 #[test]
+fn focus_opens_the_selected_graph_beside_chat_and_restores_the_grid() {
+    let _serial = serial();
+    let directory = tempfile::tempdir().unwrap();
+    let (mut rt, _, second) = repository_workspace(directory.path());
+    let original_width = rt.state.repository_width;
+    rt.state.projects[0].selected_repository = Some(second.clone());
+    rt.state.repository_expanded = true;
+    rt.state.repository_stats.insert(
+        second.clone(),
+        inferay_core::repository::GitChangeSummary {
+            files: 3,
+            additions: 120,
+            deletions: 45,
+        },
+    );
+    press(&mut rt, Key::Down, Mods::default());
+    assert!(rt.state.repository);
+    wait_for_graph(&mut rt);
+    frames(&mut rt, 20);
+    assert_eq!(rt.state.repository_view.as_ref(), Some(&second));
+    assert!(!repo(&rt).expanded);
+    let chat = rect(&rt, "chat-pane-0").unwrap();
+    let graph = rect(&rt, "resize-repository").unwrap();
+    assert!((chat[0] + chat[2] - graph[0]).abs() <= 2.);
+    assert!(rect(&rt, "focus-changes").is_some());
+    assert!(
+        rt.elements()
+            .iter()
+            .any(|el| el.text.as_deref() == Some("3 files"))
+    );
+    press(&mut rt, Key::Down, Mods::default());
+    assert!(!rt.state.repository);
+    assert!(rt.state.chat_focus.is_none());
+    assert!(rt.state.repository_expanded);
+    assert_eq!(rt.state.repository_width, original_width);
+    frames(&mut rt, 20);
+    click(&mut rt, "focus-open-0");
+    assert!(rt.state.repository);
+    press(&mut rt, Key::Escape, Mods::default());
+    assert!(!rt.state.repository);
+    assert!(rt.state.chat_focus.is_none());
+}
+
+#[test]
 fn arrow_keys_move_from_chat_into_the_graph_and_back_in_its_current_mode() {
     let _serial = serial();
     let directory = tempfile::tempdir().unwrap();

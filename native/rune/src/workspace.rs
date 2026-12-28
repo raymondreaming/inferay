@@ -126,6 +126,12 @@ pub(crate) struct DockResize {
     pub(crate) tree: serde_json::Value,
 }
 
+pub(crate) struct ChatFocus {
+    graph_open: bool,
+    graph_expanded: bool,
+    graph_width: f32,
+}
+
 pub struct Workspace {
     pub(crate) backend: Arc<tokio::sync::OnceCell<Arc<Backend>>>,
     pub(crate) default_config: inferay_core::provider_config::ProviderSettings,
@@ -161,7 +167,7 @@ pub struct Workspace {
     pub(crate) sidebar_width: f32,
     pub(crate) zoom: crate::zoom::Zoom,
     pub(crate) sidebar_resize: Option<SidebarResize>,
-    pub(crate) chat_focus: bool,
+    pub(crate) chat_focus: Option<ChatFocus>,
     pub(crate) chat_width: f32,
     pub(crate) viewport: (f32, f32),
     pub(crate) dock_resize: Option<DockResize>,
@@ -295,7 +301,7 @@ impl Workspace {
             sidebar_width: 212.,
             zoom: crate::zoom::Zoom::default(),
             sidebar_resize: None,
-            chat_focus: false,
+            chat_focus: None,
             chat_width: 1000.,
             viewport: (1280., 820.),
             dock_resize: None,
@@ -475,7 +481,7 @@ impl Workspace {
     pub(crate) fn select_project(&mut self, index: usize, tx: &mut Tx) {
         self.closed_projects
             .remove(self.projects[index].id.as_deref().unwrap_or(""));
-        self.chat_focus = false;
+        self.exit_chat_focus();
         self.project_picker = false;
         self.project = index;
         // Chats in other tabs are no longer on screen, so none of their message
@@ -528,6 +534,15 @@ impl Workspace {
             }
         }
         self.load_files();
+    }
+
+    fn active_repository_path(&self) -> Option<&String> {
+        let project = &self.projects[self.project];
+        project
+            .selected_repository
+            .iter()
+            .chain(project.repositories.iter().map(|(_, path)| path))
+            .find(|path| self.repository_is_open(path))
     }
 
     pub(crate) fn refresh_repository_stats(&mut self) {
@@ -678,6 +693,18 @@ impl Workspace {
                         pending.extend(dirty.lock().unwrap().drain());
                         for path in &pending {
                             inferay_server::invalidate_file_listing(std::path::Path::new(path));
+                        }
+                    }
+                    // A successfully registered watcher can still miss events.
+                    // Recheck only the active checkout between full reconciliations.
+                    _ = tokio::time::sleep(Duration::from_secs(10)), if interval > Duration::from_secs(10) => {
+                        let (send, receive) = tokio::sync::oneshot::channel();
+                        crate::task::update_if(move |s, _| {
+                            let _ = send.send(s.active_repository_path().cloned());
+                            false
+                        });
+                        if let Ok(Some(path)) = receive.await && paths.contains(&path) {
+                            pending.push(path);
                         }
                     }
                     _ = activated.notified() => {
@@ -1038,6 +1065,7 @@ impl Workspace {
                 self.persist_workspace_preferences(None);
             }
             RepositoryEvent::Expand => {
+                self.chat_focus = None;
                 self.repository_expanded = !self.repository_expanded;
                 if let Some(view) = self.repository_views.get_mut(path) {
                     view.expanded = self.repository_expanded;

@@ -492,23 +492,11 @@ fn focus_stage_toggles_without_stealing_draft_navigation() {
         state.sidebar = false;
         let profile = tempfile::tempdir().unwrap();
         state.profile = profile.path().to_owned();
-        for i in 1..4 {
-            let mut peer = workspace();
-            publish(
-                &mut peer,
-                &messages([
-                    json!({"id":format!("peer-{i}"),"role":"assistant","content":format!("Preview {i}")}),
-                ]),
-            );
-            peer.conversations[0].run.is_loading = i == 2;
-            state.conversations.push(peer.conversations.pop().unwrap());
+        for _ in 1..4 {
+            state
+                .conversations
+                .push(workspace().conversations.pop().unwrap());
         }
-        publish(
-            &mut state,
-            &messages([
-                json!({"id":"edit","role":"tool","toolName":"Edit","content":json!({"file_path":"main.rs","old_string":"old","new_string":"new"}).to_string()}),
-            ]),
-        );
         let mut rt = crate::task::testing::view_runtime(state, (width, 820.));
         rt.on_key = Some(crate::on_key);
         settle(&mut rt);
@@ -517,45 +505,35 @@ fn focus_stage_toggles_without_stealing_draft_navigation() {
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
-        assert!(rt.state.chat_focus);
+        assert!(rt.state.chat_focus.is_some());
         let chat = bounds(&rt, "chat-pane-0");
-        let edits = bounds(&rt, "focus-edits");
-        assert!(chat[2] > 360. && chat[3] > 300., "{chat:?}");
-        assert!(edits[2] > 200. && edits[3] > 100., "{edits:?}");
-        assert!(if width > 740. {
-            edits[0] >= chat[0] + chat[2]
-        } else {
-            edits[1] >= chat[1] + chat[3]
-        });
-        bounds(&rt, "tool-edit-card");
-        bounds(&rt, "chat-pane-1");
+        assert_eq!(chat, bounds(&rt, "chat-grid"));
         assert_eq!(rt.state.pane_ids().len(), 4);
-        if width > 960. {
-            bounds(&rt, "focus-switch-2");
-            click(&mut rt, "focus-switch-1");
-        } else {
-            click(&mut rt, "focus-next");
-        }
+        click(&mut rt, "focus-next");
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
         assert_eq!(rt.state.selected, 1);
-        assert!(rect(&rt, "focus-edits").is_none());
         click(&mut rt, "focus-previous");
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
         assert_eq!(rt.state.selected, 0);
-        bounds(&rt, "focus-edits");
         press(&mut rt, Key::Down);
-        assert!(!rt.state.chat_focus);
+        assert!(rt.state.chat_focus.is_none());
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
         click(&mut rt, "composer-input-0");
         press(&mut rt, Key::Text("draft".into()));
         press(&mut rt, Key::Down);
-        assert!(!rt.state.chat_focus);
+        assert!(rt.state.chat_focus.is_none());
+        assert_eq!(rt.state.conversations[0].input.edit.text, "draft");
+        click(&mut rt, "focus-open-2");
+        assert_eq!(rt.state.selected, 2);
+        assert!(rt.state.chat_focus.is_some());
+        click(&mut rt, "focus-close");
+        assert!(rt.state.chat_focus.is_none());
         assert_eq!(rt.state.conversations[0].input.edit.text, "draft");
     }
 }

@@ -231,6 +231,16 @@ impl Workspace {
                 && event.mods == rune::Mods::default()
                 && !edit.is_composing()
                 && edit.range() == (edit.text.len(), edit.text.len());
+            if event.key == rune::Key::Escape
+                && s.chat_focus.is_some()
+                && !edit.is_composing()
+                && s.conversations[index].completion.menu["show"] != true
+                && s.menu.is_none()
+                && s.quick_open.is_none()
+            {
+                s.return_to_grid(tx);
+                return true;
+            }
             if edit.text.is_empty()
                 && !edit.is_composing()
                 && s.conversations[index].completion.menu["show"] != true

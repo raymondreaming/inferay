@@ -59,8 +59,8 @@ fn on_key(s: &mut Workspace, event: &KeyEvent, tx: &mut Tx) -> bool {
         || s.step_project_key(event, tx)
     {
     } else if matches!(event.key, rune::Key::Escape) {
-        if s.chat_focus && !s.settings && s.menu.is_none() && s.quick_open.is_none() {
-            s.chat_focus = false;
+        if s.chat_focus.is_some() && !s.settings && s.menu.is_none() && s.quick_open.is_none() {
+            s.return_to_grid(tx);
         } else if s.settings && s.menu.is_none() {
             s.set_settings(false);
         } else {
