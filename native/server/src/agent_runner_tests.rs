@@ -183,6 +183,7 @@ for line in sys.stdin:
   elif MODE=='resume-oversize': send({'id':m['id'],'result':{'payload':'x'*(33*1024*1024)}})
   else: send({'id':m['id'],'error':{'code':-32000,'message':'resume unavailable'}})
  elif method=='thread/start':
+  if MODE=='slow-start': time.sleep(16)
   tools=m['params']['dynamicTools']
   assert all(tool.get('type')=='function' for tool in tools), 'mixed canonical and legacy dynamic tools'
   assert any(tool['name']=='inferay_projects' for tool in tools)
@@ -234,7 +235,7 @@ for line in sys.stdin:
   if MODE=='questions':
    send({'id':'questions','method':'item/tool/requestUserInput','params':{'questions':[{'id':'color','question':'Color?'},{'id':'size','question':'Size?'}]}})
    send({'id':'approval','method':'item/commandExecution/requestApproval','params':{'availableDecisions':['accept','decline']}})
-  if MODE=='unsupported': send({'id':'server-question','method':'future/request','params':{}})
+  if MODE in ['unsupported','slow-start']: send({'id':'server-question','method':'future/request','params':{}})
  elif m.get('id')=='questions':
   assert m['result']['answers']=={'color':{'answers':['blue']},'size':{'answers':['large']}}
  elif m.get('id')=='approval':
@@ -316,7 +317,16 @@ for line in sys.stdin:
 
 #[tokio::test]
 async fn unsupported_server_requests_receive_replies_during_startup_and_turns() {
-    let f = Fixture::new("unsupported");
+    assert_startup_recovers("unsupported", 10).await;
+}
+
+#[tokio::test]
+async fn thread_start_can_outlast_the_ordinary_rpc_deadline() {
+    assert_startup_recovers("slow-start", 30).await;
+}
+
+async fn assert_startup_recovers(mode: &str, timeout_secs: u64) {
+    let f = Fixture::new(mode);
     let invocation = f.invocation(false);
     let handle = f.handle();
     let tracker = RuntimePidTracker::new(f.root.join("pids.json"));
@@ -325,7 +335,7 @@ async fn unsupported_server_requests_receive_replies_during_startup_and_turns() 
     let (tx, _rx) = protocol_channel();
     let env = HashMap::new();
     let result = tokio::time::timeout(
-        std::time::Duration::from_secs(10),
+        std::time::Duration::from_secs(timeout_secs),
         run_codex(
             ProviderRun {
                 binary: &f.binary,

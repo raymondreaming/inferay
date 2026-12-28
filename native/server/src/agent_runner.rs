@@ -1540,7 +1540,7 @@ pub(crate) async fn inspect_codex_mcp(
     // Inventory inspection has no chat consumer. Discard notifications rather
     // than accumulating them while waiting for MCP discovery replies.
     drop(receiver);
-    let result = tokio::time::timeout(std::time::Duration::from_secs(75), async {
+    let result = tokio::time::timeout(std::time::Duration::from_secs(150), async {
         rpc.request(
             "initialize",
             json!({
@@ -1667,25 +1667,28 @@ impl CodexConnection {
     ) -> Result<Value, String> {
         let id = self.send(method, params).await?;
         let (context, state, emissions) = protocol;
-        // MCP startup/tool discovery can outlast ordinary App Server requests.
-        let timeout = if method == "mcpServerStatus/list" {
-            std::time::Duration::from_secs(45)
-        } else {
-            CODEX_RPC_TIMEOUT
+        // Cold app server startup and thread-scoped MCP initialization can each be slow.
+        let timeout = match method {
+            "initialize" | "thread/start" | "thread/resume" | "mcpServerStatus/list" => {
+                std::time::Duration::from_secs(45)
+            }
+            _ => CODEX_RPC_TIMEOUT,
         };
         let deadline = tokio::time::Instant::now() + timeout;
+        let timed_out = || {
+            format!(
+                "Codex {method} response timed out after {} seconds; connection state is unknown",
+                timeout.as_secs()
+            )
+        };
         let mut pending_bytes = 0;
         loop {
             if tokio::time::Instant::now() >= deadline {
-                return Err(format!(
-                    "Codex {method} response timed out; connection state is unknown"
-                ));
+                return Err(timed_out());
             }
             let message = tokio::time::timeout_at(deadline, self.read_frame())
                 .await
-                .map_err(|_| {
-                    format!("Codex {method} response timed out; connection state is unknown")
-                })?
+                .map_err(|_| timed_out())?
                 .ok_or_else(|| "Codex App Server closed before replying".to_string())?;
             if self.read_failed {
                 return Err(message["params"]["error"]["message"]
