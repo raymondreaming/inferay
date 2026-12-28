@@ -501,7 +501,14 @@ fn focus_stage_toggles_without_stealing_draft_navigation() {
         rt.on_key = Some(crate::on_key);
         settle(&mut rt);
         click(&mut rt, "composer-input-0");
+        let original = rt.presented("chat-pane-0").unwrap().0;
         press(&mut rt, Key::Down);
+        let moving = rt.presented("chat-pane-0").unwrap().0;
+        let target = bounds(&rt, "chat-grid");
+        assert!(
+            moving[2] > original[2] && moving[2] < target[2],
+            "{original:?} -> {moving:?} -> {target:?}"
+        );
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
@@ -521,6 +528,11 @@ fn focus_stage_toggles_without_stealing_draft_navigation() {
         assert_eq!(rt.state.selected, 0);
         press(&mut rt, Key::Down);
         assert!(rt.state.chat_focus.is_none());
+        let returning = rt.presented("chat-pane-0").unwrap().0;
+        assert!(
+            returning[2] > original[2] && returning[2] < target[2],
+            "{target:?} -> {returning:?} -> {original:?}"
+        );
         for _ in 0..24 {
             rt.frame(1. / 60.);
         }
@@ -532,8 +544,51 @@ fn focus_stage_toggles_without_stealing_draft_navigation() {
         click(&mut rt, "focus-open-2");
         assert_eq!(rt.state.selected, 2);
         assert!(rt.state.chat_focus.is_some());
+        for _ in 0..20 {
+            rt.frame(1. / 60.);
+        }
         click(&mut rt, "focus-close");
         assert!(rt.state.chat_focus.is_none());
         assert_eq!(rt.state.conversations[0].input.edit.text, "draft");
     }
+}
+
+#[test]
+fn focus_reverses_in_flight_and_respects_reduced_motion() {
+    let _serial = serial();
+    let mut state = workspace();
+    state.sidebar = false;
+    state
+        .conversations
+        .push(workspace().conversations.pop().unwrap());
+    let mut rt = crate::task::testing::view_runtime(state, (1200., 800.));
+    rt.on_key = Some(crate::on_key);
+    settle(&mut rt);
+    click(&mut rt, "composer-input-1");
+    for _ in 0..24 {
+        rt.frame(1. / 60.);
+    }
+    let start = rt.presented("chat-pane-1").unwrap().0;
+    press(&mut rt, Key::Down);
+    let moving = rt.presented("chat-pane-1").unwrap().0;
+    assert!(moving[0] < start[0]);
+    press(&mut rt, Key::Down);
+    assert!(rt.state.chat_focus.is_none());
+    settle(&mut rt);
+    let back = rt.presented("chat-pane-1").unwrap().0;
+    assert!(
+        back[0] > bounds(&rt, "chat-grid")[0] && back[0] < start[0],
+        "{start:?} {moving:?} {back:?}"
+    );
+    for _ in 0..20 {
+        rt.frame(1. / 60.);
+    }
+    assert_eq!(rt.presented("chat-pane-1").unwrap().0, start);
+    rt.set_system_reduced_motion(true);
+    press(&mut rt, Key::Down);
+    assert!(rt.state.chat_focus.is_some());
+    assert_eq!(
+        rt.presented("chat-pane-1").unwrap().0,
+        bounds(&rt, "chat-grid")
+    );
 }

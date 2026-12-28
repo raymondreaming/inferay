@@ -152,7 +152,22 @@ impl Workspace {
                 } else {
                     panel.w(ui(self.repository_width.min(self.max_repository_width())))
                 };
-                panel = panel.child(view.render());
+                if self
+                    .chat_focus
+                    .as_ref()
+                    .is_some_and(|focus| !focus.graph_open)
+                {
+                    let motion = super::grid::focus_motion();
+                    panel = panel
+                        .key("focus-graph")
+                        .animated_changes()
+                        .transition(
+                            rune::Transition::offset(ui(48.), 0.)
+                                .combined(rune::Transition::opacity()),
+                        )
+                        .transition_motion(motion, motion);
+                }
+                panel = panel.child(view.render().instant_changes());
                 if !self.repository_expanded {
                     let start = self.repository_width.min(self.max_repository_width());
                     panel = panel.child(

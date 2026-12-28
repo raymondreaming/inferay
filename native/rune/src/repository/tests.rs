@@ -688,8 +688,12 @@ fn focus_opens_the_selected_graph_beside_chat_and_restores_the_grid() {
     );
     press(&mut rt, Key::Down, Mods::default());
     assert!(rt.state.repository);
+    frames(&mut rt, 3);
+    let (sliding, opacity) = rt.presented("focus-graph").unwrap();
+    assert!(opacity > 0. && opacity < 1., "opacity {opacity}");
     wait_for_graph(&mut rt);
     frames(&mut rt, 20);
+    assert!(sliding[0] > rt.presented("focus-graph").unwrap().0[0]);
     assert_eq!(rt.state.repository_view.as_ref(), Some(&second));
     assert!(!repo(&rt).expanded);
     let chat = rect(&rt, "chat-pane-0").unwrap();

@@ -4,6 +4,10 @@ use crate::ui::{Ink, button, icon_sized, provider_mark};
 use crate::zoom::ui;
 use rune::{Curve, Easing, El, Phase, Transition, col, el, row};
 
+pub(super) fn focus_motion() -> Curve {
+    Curve::tween(0.24, Easing::EASE_IN_OUT)
+}
+
 impl Workspace {
     /// The dock ids of the current project's panes: its chats, then its files.
     pub(crate) fn pane_ids(&self) -> Vec<String> {
@@ -52,6 +56,7 @@ impl Workspace {
     }
 
     fn focus_chat(&mut self, index: usize, tx: &mut rune::Tx) {
+        tx.motion_curve(focus_motion());
         self.chat_focus = Some(ChatFocus {
             graph_open: self.repository,
             graph_expanded: self.repository_expanded,
@@ -73,6 +78,7 @@ impl Workspace {
     }
 
     pub(crate) fn return_to_grid(&mut self, tx: &mut rune::Tx) {
+        tx.motion_curve(focus_motion());
         self.exit_chat_focus();
         tx.scroll_into_view(format!("chat-pane-{}", self.selected));
     }
@@ -93,7 +99,7 @@ impl Workspace {
             self.chat_width,
             &self.projects[self.project].dock,
         );
-        let viewport = rune::memo::layout_size("chat-grid").unwrap_or([0., 0.]);
+        let viewport = rune::memo::layout_size("chat-grid-scroll").unwrap_or([0., 0.]);
         let tree = tree.map(Arc::new);
         let motion = Curve::tween(0.16, Easing::EASE_OUT);
         let mut backdrop = col()
@@ -102,7 +108,11 @@ impl Workspace {
             .animated_changes()
             .opacity_motion(motion);
         if self.chat_focus.is_some() {
-            backdrop = backdrop.opacity(0.).inert();
+            backdrop = backdrop
+                .pin(Some(0.), Some(0.), None, Some(0.))
+                .w(ui(self.chat_width))
+                .opacity(0.)
+                .inert();
         }
         let grid =
             col()
@@ -112,7 +122,8 @@ impl Workspace {
                 .h_full()
                 .on_layout(|s: &mut Workspace, rect| {
                     let width = rect[2] / crate::zoom::factor();
-                    if (s.chat_width - width).abs() > 1. {
+                    // Preserve grid positions while the graph takes space from the chat.
+                    if s.chat_focus.is_none() && (s.chat_width - width).abs() > 1. {
                         s.chat_width = width;
                     }
                 })
@@ -145,7 +156,10 @@ impl Workspace {
                 .animated_changes()
                 .transition(Transition::opacity())
                 .transition_motion(motion, motion)
-                .child(self.chat_pane(self.selected, self.focus_header(viewport[0]))),
+                .child(self.chat_pane(
+                    self.selected,
+                    self.focus_header(rune::memo::layout_size("chat-grid").unwrap_or(viewport)[0]),
+                )),
         )
     }
 
@@ -400,9 +414,18 @@ impl Workspace {
     }
 
     fn chat_pane(&self, index: usize, header: El) -> El {
-        col()
-            .key(format!("chat-pane-{index}"))
-            .w_full()
+        let mut pane = col().key(format!("chat-pane-{index}"));
+        // Only match visible panes. Switching focused chats must not animate
+        // their hidden grid counterparts across the workspace.
+        if self.chat_focus.is_none() || self.selected == index {
+            pane = pane
+                .animated_changes()
+                .frame_motion(rune::Anim::INSTANT)
+                .matched(format!("chat-{index}"))
+                .matched_crop()
+                .matched_motion(focus_motion());
+        }
+        pane.w_full()
             .h_full()
             .min_w(0.)
             .min_h(0.)
@@ -418,9 +441,9 @@ impl Workspace {
                     s.conversations[index].input.focus();
                 }
             })
-            .child(header)
-            .child(self.transcript(index))
-            .child(self.composer(index))
+            .child(header.instant_changes())
+            .child(self.transcript(index).instant_changes())
+            .child(self.composer(index).instant_changes())
     }
 
     pub(crate) fn select_chat_pane(&mut self, index: usize) {
