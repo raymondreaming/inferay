@@ -137,3 +137,50 @@ fn schedule_labels_and_summaries_follow_triggers() {
         "Every day at 6:45 PM · UTC"
     );
 }
+
+#[test]
+fn long_automation_instructions_scroll_above_provider_controls() {
+    let _serial = crate::task::testing::serial();
+    for width in [1728., 920.] {
+        let mut state = Workspace::empty();
+        state.projects[0].name = "Aivre".into();
+        state.project_pages.page = Some("Automations");
+        state.project_pages.project = "fixture".into();
+        let title = "Aivre · Reduce one code area by 1%";
+        let instructions = "Read the project notes and review all changed files.\n\n".repeat(40);
+        state.edit_automation(None, Some((title, &instructions, None)));
+        let mut definition = state.project_pages.draft.clone();
+        definition["trigger"] = json!({"kind":"calendar","times":["07:00"],"days":[1,2,3,4,5,6,7],"timezone":"America/New_York"});
+        definition["execution"]["model"] = json!("");
+        let saved = json!({"file":{"id":definition["id"],"definition":definition},"enabled":true});
+        state.project_pages.data = json!({"catalog":{"automations":[saved]}});
+        state.project_pages.screen = "detail";
+        state.edit_automation(Some(saved), None);
+        let mut rt = Runtime::new(
+            state,
+            crate::workspace::view,
+            (width, 980.),
+            Env::new(false, 1.),
+        );
+        for _ in 0..8 {
+            rt.frame(1. / 60.);
+        }
+        let bounds = |key: &str| {
+            rt.presented(key)
+                .unwrap_or_else(|| panic!("missing {key}"))
+                .0
+        };
+        let frame = bounds("automation-instructions");
+        let footer = bounds("automation-provider-bar");
+        let text = bounds("project-instructions-input");
+        rt.wheel_xy(frame[0] + ui(40.), frame[1] + ui(40.), 0., -160.);
+        for _ in 0..30 {
+            rt.frame(1. / 60.);
+        }
+        assert!(rt.presented("project-instructions-input").unwrap().0[1] < text[1]);
+        assert_eq!(rt.presented("automation-provider-bar").unwrap().0, footer);
+        assert!(text[3] > frame[3], "{text:?} {frame:?}");
+        assert!(footer[1] + footer[3] <= frame[1] + frame[3] + 1.);
+        assert_eq!(rt.state.project_pages.text("instructions"), instructions);
+    }
+}

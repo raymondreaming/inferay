@@ -50,6 +50,11 @@ impl Workspace {
             .find(|m| m.id == state.text("model"))
             .map(|m| m.short_label.clone().unwrap_or_else(|| m.label.clone()))
             .unwrap_or_else(|| state.text("model"));
+        let model = if model.is_empty() {
+            "Default model"
+        } else {
+            &model
+        };
         let small = Ink::new(12.);
         let mut buttons = row().gap(ui(8.));
         if !existing {
@@ -114,7 +119,7 @@ impl Workspace {
             .child(col().grow(1.).min_w(0.).child(state.input("name")))
             .child(buttons);
         let mut meta = side_border(
-            row().items_center().flex_wrap().gap(ui(16.)).pb(ui(24.)),
+            row().items_center().flex_wrap().gap(ui(10.)).pb(ui(18.)),
             [0., 0., 1., 0.],
             crate::colors::FILL_SUBTLE,
         );
@@ -125,15 +130,17 @@ impl Workspace {
                     state.original["enabled"] == true,
                     draft["trigger"]["kind"] == "manual",
                 ))
-                .child(label("Active"));
+                .child(label(if state.original["enabled"] == true {
+                    "Active"
+                } else {
+                    "Inactive"
+                }));
         }
-        meta = meta
-            .child(label("Project automation"))
-            .child(self.automation_dropdown(
-                "kind",
-                if agent { "Agent task" } else { "Local tool" },
-                None,
-            ));
+        meta = meta.child(self.automation_dropdown(
+            "kind",
+            if agent { "Agent task" } else { "Local tool" },
+            None,
+        ));
         meta = if agent {
             meta.child(self.automation_dropdown(
                 "target",
@@ -179,13 +186,13 @@ impl Workspace {
                 .child(self.automation_dropdown("time", &display_time(&state.text("time")), None))
                 .child(self.automation_dropdown("timezone", &state.text("timezone"), None));
         }
-        let mut trigger = col()
-            .gap(ui(16.))
-            .mt(ui(12.))
-            .child(label("Triggers"))
-            .child(schedule);
+        let mut trigger = col().gap(ui(10.)).child(label("Triggers")).child(schedule);
         if kind != "manual" {
-            trigger = trigger.child(label("Enable after saving · Runs while Inferay is open"));
+            trigger = trigger.child(label(if existing {
+                "Runs while Inferay is open"
+            } else {
+                "Enable after saving · Runs while Inferay is open"
+            }));
         }
         if kind == "interval" && draft["trigger"]["seconds"] != 3600 {
             trigger = trigger.child(
@@ -201,37 +208,36 @@ impl Workspace {
             .find(|r| r.id == state.text("reasoning"))
             .map(|r| r.label.clone())
             .unwrap_or_else(|| state.text("reasoning"));
-        let instructions = col()
-            .gap(ui(16.))
-            .mt(ui(12.))
-            .child(label("Instructions"))
+        let instructions = col().gap(ui(10.)).child(label("Instructions")).child(
+            border(
+                col()
+                    .key("automation-instructions")
+                    .radius(ui(12.))
+                    .fill(rgb(colors::SURFACE)),
+                crate::colors::STROKE,
+            )
+            .child(col().padding(ui(14.)).child(state.input("instructions")))
             .child(
-                border(
-                    col()
-                        .key("automation-instructions")
-                        .radius(ui(12.))
-                        .fill(rgb(colors::SURFACE)),
-                    crate::colors::STROKE,
-                )
-                .child(col().padding(ui(16.)).child(state.input("instructions")))
-                .child(
-                    row()
-                        .flex_wrap()
-                        .gap(ui(6.))
-                        .padding(ui(10.))
-                        .child(self.automation_dropdown(
-                            "provider",
-                            &provider.label,
-                            Some(if agent && draft["execution"]["provider"] == "claude" {
-                                &icons::CLAUDE
-                            } else {
-                                &icons::CODEX
-                            }),
-                        ))
-                        .child(self.automation_dropdown("model", &model, None))
-                        .child(self.automation_dropdown("reasoning", &reasoning, None)),
-                ),
-            );
+                row()
+                    .key("automation-provider-bar")
+                    .border_sides([1., 0., 0., 0.], rgba(colors::STROKE))
+                    .border_layout()
+                    .flex_wrap()
+                    .gap(ui(4.))
+                    .padding(ui(6.))
+                    .child(self.automation_dropdown(
+                        "provider",
+                        &provider.label,
+                        Some(if agent && draft["execution"]["provider"] == "claude" {
+                            &icons::CLAUDE
+                        } else {
+                            &icons::CODEX
+                        }),
+                    ))
+                    .child(self.automation_dropdown("model", model, None))
+                    .child(self.automation_dropdown("reasoning", &reasoning, None)),
+            ),
+        );
         let setting = |title: &str, detail: &str| {
             col()
                 .gap(ui(4.))
@@ -239,8 +245,7 @@ impl Workspace {
                 .child(label(detail.to_owned()))
         };
         let context = col()
-            .gap(ui(16.))
-            .mt(ui(12.))
+            .gap(ui(10.))
             .child(label("Context & execution"))
             .child(
                 side_border(
@@ -290,7 +295,7 @@ impl Workspace {
                     )),
             );
         let mut editor = col()
-            .gap(ui(24.))
+            .gap(ui(20.))
             .w_full()
             .child(title)
             .child(meta)

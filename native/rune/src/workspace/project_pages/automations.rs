@@ -280,7 +280,7 @@ impl Workspace {
         let sidebar = side_border(
             col()
                 .key("automations-list-panel")
-                .w(ui(if width <= 1050. { 180. } else { 230. }))
+                .w(ui(if width <= 1050. { 196. } else { 264. }))
                 .h_full()
                 .gap(ui(12.)),
             [0., 1., 0., 0.],
@@ -335,10 +335,10 @@ impl Workspace {
         );
         let mut inner = col()
             .w_full()
-            .max_w(ui(1240.))
-            .py(ui(32.))
-            .px(ui((width * 0.04).clamp(24., 72.)))
-            .gap(ui(20.));
+            .max_w(ui(1080.))
+            .py(ui(20.))
+            .px(ui((width * 0.03).clamp(16., 48.)))
+            .gap(ui(14.));
         if state.screen == "history" {
             inner = inner.child(self.automation_history());
         }
@@ -459,7 +459,7 @@ impl Workspace {
                     },
                     12.,
                 ))
-                .child(meta_ink.line_text(target).shrink())
+                .child(meta_ink.line_text(target).min_w(0.).shrink())
                 .child(icon_sized(
                     if execution["provider"] == "claude" {
                         &icons::CLAUDE
@@ -468,13 +468,21 @@ impl Workspace {
                     },
                     12.,
                 ))
-                .child(meta_ink.line_text(model).shrink());
+                .child(
+                    meta_ink
+                        .line_text(if model.is_empty() {
+                            "Default".into()
+                        } else {
+                            model
+                        })
+                        .min_w(0.)
+                        .shrink(),
+                );
         } else {
             meta = meta.child(meta_ink.line_text("Local tool").shrink());
         }
         let mut entry = row()
             .items_start()
-            .gap(ui(8.))
             .padding(ui(10.))
             .mx(ui(8.))
             .radius(ui(8.));
@@ -483,21 +491,27 @@ impl Workspace {
         }
         entry
             .child(
-                press_on(col(), format!("automation-{id}"), "")
+                press_on(col(), format!("automation-{id}"), &text(definition, "name"))
                     .grow(1.)
                     .min_w(0.)
                     .gap(ui(5.))
-                    .child(Ink::new(11.).hex(crate::colors::INK_MUTED).text(
-                        if a["file"]["error"].is_string() {
-                            "Needs repair".into()
-                        } else {
-                            schedule_summary(&definition["trigger"])
-                        },
-                    ))
                     .child(
-                        Ink::new(13.)
-                            .weight(SEMIBOLD)
-                            .line_text(text(definition, "name")),
+                        col().pr(ui(38.)).child(
+                            Ink::new(12.)
+                                .weight(SEMIBOLD)
+                                .text(text(definition, "name"))
+                                .wrap_anywhere()
+                                .max_lines(3),
+                        ),
+                    )
+                    .child(
+                        meta_ink
+                            .text(if a["file"]["error"].is_string() {
+                                "Needs repair".into()
+                            } else {
+                                schedule_summary(&definition["trigger"])
+                            })
+                            .wrap_anywhere(),
                     )
                     .child(meta)
                     .on_press(move |s: &mut Workspace| {
@@ -506,11 +520,14 @@ impl Workspace {
                         }
                     }),
             )
-            .child(self.automation_switch(
-                id,
-                a["enabled"] == true,
-                definition["trigger"]["kind"] == "manual" || a["file"]["error"].is_string(),
-            ))
+            .child(
+                self.automation_switch(
+                    id,
+                    a["enabled"] == true,
+                    definition["trigger"]["kind"] == "manual" || a["file"]["error"].is_string(),
+                )
+                .pin(None, Some(ui(10.)), Some(ui(10.)), None),
+            )
     }
 }
 

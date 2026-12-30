@@ -77,10 +77,10 @@ impl State {
             if key == "name" {
                 input.typography = (24., 32.);
                 input.submit_on_enter = true;
-                input.height_limits = (32., 32.);
+                input.height_limits = (32., 96.);
             }
             if key == "instructions" {
-                input.height_limits = (148., 148.);
+                input.height_limits = (6. * input.typography.1, 16. * input.typography.1);
             }
             fields.insert(key, input);
         }
