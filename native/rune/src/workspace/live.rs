@@ -363,6 +363,13 @@ impl Workspace {
         };
         let sent_id = message_id.clone();
         let sent_text = text.clone();
+        let mut text = text;
+        if !stop
+            && !local_command
+            && let Some(selection) = &chat.map_selection
+        {
+            text.push_str(&selection.context());
+        }
         let sent_images = chat.images.clone();
         let images = sent_images.clone();
         // The box empties as the message leaves, and so does the saved draft,

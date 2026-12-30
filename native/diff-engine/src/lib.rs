@@ -1,3 +1,4 @@
+pub mod architecture;
 mod prepared_diff;
 pub use prepared_diff::{
     LineTextSegment, MinimapSegment, PreparedEditDiff, PreparedEditLine, SequentialEdit,

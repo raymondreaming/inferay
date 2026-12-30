@@ -1,4 +1,5 @@
 mod actions;
+pub(crate) mod architecture;
 mod branches;
 mod changes;
 mod diff;
@@ -51,6 +52,7 @@ pub struct RepositoryView {
     image_task: Option<Task>,
     keyboard_scope: &'static str,
     keyboard_active: bool,
+    architecture: Option<architecture::Panel>,
     show_diff: bool,
     open_after_selection: bool,
     selected_staged: bool,
@@ -144,6 +146,7 @@ impl RepositoryView {
             image_task: None,
             keyboard_scope: "graph",
             keyboard_active: false,
+            architecture: None,
             show_diff: false,
             open_after_selection: false,
             selected_staged: false,

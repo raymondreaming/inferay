@@ -277,6 +277,34 @@ impl RichText {
         self.render_in(id, Ink::body())
     }
 
+    pub(crate) fn map_answer(
+        &self,
+        id: &str,
+        ink: Ink,
+        selection: &crate::repository::architecture::Selection,
+    ) -> Option<El> {
+        let (
+            Block::Code {
+                lang,
+                text,
+                tool: false,
+            },
+            body,
+        ) = self.blocks.split_last()?
+        else {
+            return None;
+        };
+        if lang != "inferay-map" {
+            return None;
+        }
+        let diagram = selection.answer(text.content())?;
+        Some(
+            rune::col()
+                .child(blocks::render(body, id, ink))
+                .child(diagram),
+        )
+    }
+
     pub fn render_in(&self, id: &str, ink: Ink) -> El {
         blocks::render(&self.blocks, id, ink)
     }

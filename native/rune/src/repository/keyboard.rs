@@ -201,6 +201,15 @@ pub(super) fn handle_key(s: &mut Workspace, path: &str, event: &KeyEvent, tx: &m
     let Some(view) = s.repository_views.get_mut(path) else {
         return false;
     };
+    if let Some(panel) = &mut view.architecture {
+        if !matches!(event.key, Key::Left) || event.mods != rune::Mods::default() {
+            return false;
+        }
+        if !tx.key_repeat() && !panel.up() {
+            s.close_graph();
+        }
+        return true;
+    }
     match view.navigate(event, tx) {
         None => false,
         Some(close) => {

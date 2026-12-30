@@ -217,6 +217,9 @@ impl Workspace {
         if !chat.queue.is_empty() {
             shell = shell.child(self.queue_rows(index));
         }
+        if let Some(selection) = &chat.map_selection {
+            shell = shell.child(selection.chip(index));
+        }
         let mut field = input::field(
             &chat.input,
             format!("composer-input-{index}"),

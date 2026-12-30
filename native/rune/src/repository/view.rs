@@ -1,4 +1,4 @@
-use super::changes::{border_bottom, border_left, border_top, label};
+use super::changes::{border_bottom, border_left, border_top};
 use super::*;
 use crate::colors::rgba;
 use crate::icons;
@@ -7,16 +7,23 @@ use crate::zoom::ui;
 use rune::{Cursor, Drag, El, Phase, col, el, row};
 
 fn toolbar_button(key: &str, glyph: &'static rune::Icon, text: &str) -> El {
-    button("")
+    let mut b = button("")
         .key(key.to_owned())
+        .label(text.to_owned())
         .child(icon_sized(glyph, 14.))
-        .child(Ink::new(11.).line_text(text.to_owned()))
-        .h(ui(24.))
-        .px(ui(8.))
+        .h(ui(24.));
+    if rune::memo::layout_size("repository-toolbar").is_some_and(|[w, _]| w < ui(520.)) {
+        b = b.px(ui(5.));
+    } else {
+        b = b.child(Ink::new(11.).line_text(text.to_owned())).px(ui(8.))
+    }
+    b
 }
 
 impl RepositoryView {
-    fn toolbar(&self) -> El {
+    fn repository_header(&self) -> El {
+        let compact =
+            rune::memo::layout_size("repository-toolbar").is_some_and(|[w, _]| w < ui(460.));
         let name = std::path::Path::new(&self.path)
             .file_name()
             .unwrap_or_default()
@@ -30,123 +37,171 @@ impl RepositoryView {
         border_bottom(
             row()
                 .key("repository-toolbar")
+                .fill(crate::colors::rgb(crate::colors::CANVAS))
                 .h(ui(32.))
-                .px(ui(8.))
+                .px(ui(if compact { 4. } else { 8. }))
                 .items_center()
-                .gap(ui(4.)),
+                .gap(ui(if compact { 1. } else { 4. })),
             crate::colors::STROKE,
         )
         .child(
             button("")
                 .key("repository-picker")
                 .label("Choose workspace repository")
+                .min_w(ui(if compact { 76. } else { 96. }))
+                .px(ui(if compact { 3. } else { 8. }))
+                .shrink()
                 .child(icon(&icons::FOLDER))
-                .child(Ink::new(12.).line_text(name).max_w(ui(140.)).shrink())
+                .child(
+                    Ink::new(12.)
+                        .line_text(name)
+                        .max_w(ui(140.))
+                        .min_w(0.)
+                        .truncate_middle()
+                        .shrink(),
+                )
                 .child(icon(&icons::CHEVRON_DOWN))
                 .on_press_tx(act(&self.path, |view, _| {
                     view.repository_menu = !view.repository_menu;
                     view.columns_menu = false;
                 })),
         )
-        .child(
+        .child(if branch.is_empty() {
+            el()
+        } else {
             row()
+                .min_w(0.)
+                .shrink()
+                .key("repository-branch")
+                .label(branch.clone())
+                .clip_rounded(0.)
                 .items_center()
                 .gap(ui(4.))
                 .child(icon_sized(&icons::GIT_BRANCH, 12.))
-                .child(label(Ink::new(11.).hex(crate::colors::INK_MUTED), branch)),
-        )
-        .child(el().grow(1.))
-        .child(
-            toolbar_button("history", &icons::COMMIT_GRAPH, "History").on_press_tx(act(
-                &self.path,
-                |view, _| {
-                    if view.show_diff {
-                        view.show_diff = false;
-                        view.history = true;
-                        view.keyboard_scope = "graph";
-                        view.open_after_selection = false;
-                    } else {
-                        view.history = !view.history;
-                    }
-                    if !view.history {
-                        view.changes = true;
-                    }
-                },
-            )),
-        )
-        .child(
-            toolbar_button("changes", &icons::DIFF_UNIFIED, "Changes").on_press_tx(act(
-                &self.path,
-                |view, _| {
-                    view.changes = !view.changes;
-                    if !view.changes {
-                        view.history = true;
-                    }
-                },
-            )),
-        )
-        .child(
-            toolbar_button(
-                "git-operations",
-                &icons::GIT_BRANCH,
-                if self.mutating { "Working…" } else { "Git" },
-            )
-            .label("Git operations")
-            .child(icon_sized(&icons::CHEVRON_DOWN, 12.))
-            .on_hover_change({
-                let path = self.path.clone();
-                move |s: &mut Workspace, inside, tx| {
-                    let Some(view) = s.repository_views.get_mut(&path) else {
-                        return;
-                    };
-                    if inside {
-                        view.open_git_operations();
-                    } else if matches!(view.git_menu, Some((MenuAnchor::Button, ..)))
-                        && !tx.is_hovered("git-context-menu")
-                    {
-                        view.git_menu = None;
-                    }
-                }
-            })
-            .hover_delays(std::time::Duration::ZERO, crate::ui::HOVER_MENU_GRACE)
-            .on_press_tx(act(&self.path, |view, _| view.open_git_operations())),
-        )
-        .child(
-            button("")
-                .key("graph-columns")
-                .size(ui(24.), ui(24.))
-                .padding(ui(5.))
-                .label("Show or hide Git columns")
-                .child(icon_sized(&icons::SETTINGS, 14.))
-                .on_press_tx(act(&self.path, |view, _| {
-                    view.columns_menu = !view.columns_menu;
-                    view.repository_menu = false;
-                })),
-        )
-        .child({
-            let path = self.path.clone();
-            button("")
-                .key("expand-git")
-                .label(if self.expanded {
-                    "Collapse repository panel"
-                } else {
-                    "Expand repository panel"
-                })
-                .size(ui(24.), ui(24.))
-                .padding(ui(5.))
-                .justify_center()
-                .child(icon_sized(
-                    if self.expanded {
-                        &icons::COLLAPSE
-                    } else {
-                        &icons::EXPAND
-                    },
-                    14.,
-                ))
-                .on_press_tx(move |s: &mut Workspace, tx| {
-                    s.repository_event(&path, RepositoryEvent::Expand, tx)
-                })
+                .child(
+                    Ink::new(11.)
+                        .hex(crate::colors::INK_MUTED)
+                        .line_text(branch)
+                        .truncate_middle()
+                        .min_w(0.)
+                        .shrink(),
+                )
         })
+    }
+
+    fn architecture_button(&self) -> El {
+        let mut tab = toolbar_button("review-Architecture", &icons::WORKFLOW, "Architecture");
+        if self.architecture.is_some() {
+            tab = tab.fill(rgba(crate::colors::FILL_SELECTED));
+        }
+        tab.on_press_tx(act(&self.path, |view, tx| {
+            view.open_map();
+            tx.focus("repository", false);
+        }))
+    }
+    fn toolbar(&self) -> El {
+        self.repository_header()
+            .child(el().grow(1.))
+            .child(
+                button("")
+                    .key("history")
+                    .label("History")
+                    .size(ui(24.), ui(24.))
+                    .padding(ui(5.))
+                    .child(icon_sized(&icons::COMMIT_GRAPH, 14.))
+                    .on_press_tx(act(&self.path, |view, _| {
+                        if view.show_diff {
+                            view.show_diff = false;
+                            view.history = true;
+                            view.keyboard_scope = "graph";
+                            view.open_after_selection = false;
+                        } else {
+                            view.history = !view.history;
+                        }
+                        if !view.history {
+                            view.changes = true;
+                        }
+                    })),
+            )
+            .child(
+                button("")
+                    .key("changes")
+                    .label("Changes")
+                    .size(ui(24.), ui(24.))
+                    .padding(ui(5.))
+                    .child(icon_sized(&icons::DIFF_UNIFIED, 14.))
+                    .on_press_tx(act(&self.path, |view, _| {
+                        view.changes = !view.changes;
+                        if !view.changes {
+                            view.history = true;
+                        }
+                    })),
+            )
+            .child(
+                toolbar_button(
+                    "git-operations",
+                    &icons::GIT_BRANCH,
+                    if self.mutating { "Working…" } else { "Git" },
+                )
+                .label("Git operations")
+                .fill(rgba(crate::colors::FILL_SELECTED))
+                .child(icon_sized(&icons::CHEVRON_DOWN, 12.))
+                .on_hover_change({
+                    let path = self.path.clone();
+                    move |s: &mut Workspace, inside, tx| {
+                        let Some(view) = s.repository_views.get_mut(&path) else {
+                            return;
+                        };
+                        if inside {
+                            view.open_git_operations();
+                        } else if matches!(view.git_menu, Some((MenuAnchor::Button, ..)))
+                            && !tx.is_hovered("git-context-menu")
+                        {
+                            view.git_menu = None;
+                        }
+                    }
+                })
+                .hover_delays(std::time::Duration::ZERO, crate::ui::HOVER_MENU_GRACE)
+                .on_press_tx(act(&self.path, |view, _| view.open_git_operations())),
+            )
+            .child(self.architecture_button())
+            .child(
+                button("")
+                    .key("graph-columns")
+                    .size(ui(24.), ui(24.))
+                    .padding(ui(5.))
+                    .label("Show or hide Git columns")
+                    .child(icon_sized(&icons::SETTINGS, 14.))
+                    .on_press_tx(act(&self.path, |view, _| {
+                        view.columns_menu = !view.columns_menu;
+                        view.repository_menu = false;
+                    })),
+            )
+            .child(self.expand_button())
+    }
+    fn expand_button(&self) -> El {
+        let path = self.path.clone();
+        button("")
+            .key("expand-git")
+            .label(if self.expanded {
+                "Collapse repository panel"
+            } else {
+                "Expand repository panel"
+            })
+            .size(ui(24.), ui(24.))
+            .padding(ui(5.))
+            .justify_center()
+            .child(icon_sized(
+                if self.expanded {
+                    &icons::COLLAPSE
+                } else {
+                    &icons::EXPAND
+                },
+                14.,
+            ))
+            .on_press_tx(move |s: &mut Workspace, tx| {
+                s.repository_event(&path, RepositoryEvent::Expand, tx)
+            })
     }
 
     fn repository_menu(&self) -> El {
@@ -306,8 +361,34 @@ impl RepositoryView {
     }
 
     pub fn render(&self) -> El {
+        let Some(panel) = &self.architecture else {
+            return self.git_surface();
+        };
+        let bar = self
+            .map_toolbar(self.repository_header())
+            .child(
+                toolbar_button("review-Git", &icons::GIT_BRANCH, "Git")
+                    .on_press_tx(act(&self.path, |view, _| view.architecture = None)),
+            )
+            .child(self.architecture_button())
+            .child(panel.options_button(&self.path))
+            .child(self.expand_button());
+        let root = self
+            .repository_surface(crate::colors::FILL_STRONG)
+            .child(bar)
+            .child(panel.render());
+        if self.repository_menu {
+            root.child(self.repository_menu())
+        } else if let Some(menu) = panel.menu() {
+            root.child(menu)
+        } else {
+            root
+        }
+    }
+
+    fn repository_surface(&self, stroke: u32) -> El {
         let path = self.path.clone();
-        let mut root = border_left(
+        border_left(
             col()
                 .key("repository")
                 .w_full()
@@ -315,7 +396,7 @@ impl RepositoryView {
                 .min_w(0.)
                 .focusable(true)
                 .no_focus_ring(),
-            crate::colors::STROKE,
+            stroke,
         )
         .on_key(
             move |s: &mut Workspace, event: &rune::KeyEvent, tx: &mut Tx| {
@@ -326,7 +407,12 @@ impl RepositoryView {
                 super::keyboard::handle_key(s, &path, event, tx)
             },
         )
-        .child(self.toolbar());
+    }
+
+    fn git_surface(&self) -> El {
+        let mut root = self
+            .repository_surface(crate::colors::STROKE)
+            .child(self.toolbar());
         if self.loading && self.graph.commits.is_empty() {
             root = root.child(
                 col()

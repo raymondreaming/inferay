@@ -44,6 +44,7 @@ pub(crate) struct Project {
 pub(crate) struct Conversation {
     pub(crate) closed: bool,
     pub(crate) close_task: Option<Task>,
+    pub(crate) map_selection: Option<crate::repository::architecture::Selection>,
     pub(crate) images: Vec<std::path::PathBuf>,
     pub(crate) project: usize,
     pub(crate) pane: Option<String>,
@@ -87,6 +88,7 @@ impl Conversation {
             config,
             closed: false,
             close_task: None,
+            map_selection: None,
             images: vec![],
             pane: None,
             loading: false,

@@ -146,6 +146,18 @@ impl Workspace {
             let user = message.role == "user";
             let body = if user {
                 Self::user_message(item)
+            } else if message.role == "assistant"
+                && message.is_streaming != Some(true)
+                && let Some(selection) = &self.conversations[index].map_selection
+                && let Some(answer) = item.rich.map_answer(
+                    &message.id,
+                    Ink::body()
+                        .line(CHAT_BODY * 1.6)
+                        .hex(crate::colors::INK_SECONDARY),
+                    selection,
+                )
+            {
+                answer
             } else {
                 col().child(rune::memo(
                     format!("answer-{index}-{}", message.id),
