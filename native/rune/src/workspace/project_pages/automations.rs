@@ -595,7 +595,7 @@ pub(super) fn schedule_label(trigger: &Value) -> String {
             if list(trigger, "days").len() == 7 {
                 "Every day".into()
             } else {
-                "Every week".into()
+                "On chosen days".into()
             }
         }
         Some("interval") => {

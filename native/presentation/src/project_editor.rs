@@ -87,8 +87,10 @@ pub fn trigger_preset(input: TriggerPreset) -> Result<Trigger, String> {
                 timezone,
                 days: if input.preset == "86400" {
                     (1..=7).collect()
+                } else if days.len() < 7 {
+                    days
                 } else {
-                    vec![days.first().copied().unwrap_or(1)]
+                    vec![1]
                 },
                 times,
             }

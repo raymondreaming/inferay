@@ -3,16 +3,6 @@ use super::*;
 use crate::icons;
 use crate::ui::{icon_sized, menu_surface};
 
-const DAYS: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
 fn provider_catalog(draft: &Value) -> inferay_core::provider_config::AgentDefinition {
     let catalog = inferay_core::provider_config::renderer_catalog(&json!({}), &[], &[]);
     if draft["execution"]["provider"] == "claude" {
@@ -174,18 +164,44 @@ impl Workspace {
                     None,
                 ));
         if kind == "calendar" {
-            if list(&draft["trigger"], "days").len() != 7 {
-                let day = draft["trigger"]["days"][0]
-                    .as_u64()
-                    .unwrap_or(1)
-                    .saturating_sub(1)
-                    .min(6);
-                schedule =
-                    schedule.child(self.automation_dropdown("day", DAYS[day as usize], None));
+            // One trigger covers any set of days and times; each chip toggles one.
+            let chip = |key: &'static str, value: String, title: String, on: bool| {
+                filled_button(
+                    format!("automation-{key}-{value}"),
+                    &title,
+                    Ink::small(),
+                    if on {
+                        crate::colors::FILL_SELECTED
+                    } else {
+                        crate::colors::FILL_SUBTLE
+                    },
+                )
+                .opacity(if on { 1. } else { 0.6 })
+                .on_press(move |s: &mut Workspace| s.choose_automation_option(key, &value))
+            };
+            let days = list(&draft["trigger"], "days");
+            for (index, day) in ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]
+                .into_iter()
+                .enumerate()
+            {
+                schedule = schedule.child(chip(
+                    "day",
+                    (index + 1).to_string(),
+                    day.into(),
+                    days.contains(&json!(index + 1)),
+                ));
+            }
+            schedule = schedule.child(Ink::body().line_text("at"));
+            for time in state.text("time").split(',').map(str::trim) {
+                schedule = schedule.child(chip(
+                    "time",
+                    time.into(),
+                    format!("{} ×", display_time(time)),
+                    true,
+                ));
             }
             schedule = schedule
-                .child(Ink::body().line_text("at"))
-                .child(self.automation_dropdown("time", &display_time(&state.text("time")), None))
+                .child(self.automation_dropdown("time", "＋ Add time", None))
                 .child(self.automation_dropdown("timezone", &state.text("timezone"), None));
         }
         let mut trigger = col().gap(ui(10.)).child(label("Triggers")).child(schedule);
@@ -576,15 +592,10 @@ impl Workspace {
             "trigger" => pairs(&[
                 ("3600", "Scheduled · Every hour"),
                 ("86400", "Scheduled · Every day"),
-                ("604800", "Scheduled · Every week"),
+                ("604800", "Scheduled · On chosen days"),
                 ("custom", "Scheduled · Custom interval"),
                 ("", "Manual only"),
             ]),
-            "day" => DAYS
-                .iter()
-                .enumerate()
-                .map(|(i, v)| ((i + 1).to_string(), (*v).into()))
-                .collect(),
             "time" => (0..96)
                 .map(|i| {
                     let value = format!("{:02}:{:02}", i / 4, (i % 4) * 15);
@@ -705,8 +716,34 @@ impl Workspace {
                     Err(error) => state.error = Some(error),
                 }
             }
-            "day" => state.draft["trigger"]["days"] = json!([value.parse::<u8>().unwrap_or(1)]),
-            "time" => state.set("time", value),
+            // Days and times toggle, and the last one of each stays.
+            "day" => {
+                let day = json!(value.parse::<u64>().unwrap_or(1));
+                let days = state.draft["trigger"]["days"]
+                    .as_array_mut()
+                    .expect("calendar days");
+                match days.iter().position(|other| *other == day) {
+                    Some(index) if days.len() > 1 => drop(days.remove(index)),
+                    Some(_) => {}
+                    None => {
+                        days.push(day);
+                        days.sort_by_key(Value::as_u64);
+                    }
+                }
+            }
+            "time" => {
+                let current = state.text("time");
+                let mut times: Vec<&str> = current.split(',').map(str::trim).collect();
+                match times.iter().position(|other| *other == value) {
+                    Some(index) if times.len() > 1 => drop(times.remove(index)),
+                    Some(_) => {}
+                    None => {
+                        times.push(value);
+                        times.sort_unstable();
+                    }
+                }
+                state.set("time", &times.join(", "));
+            }
             "timezone" => state.set("timezone", value),
             "overlap" => state.draft["overlap"] = json!(value),
             "tool" => state.draft["execution"]["tool"] = json!(value),
