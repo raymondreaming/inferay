@@ -132,6 +132,8 @@ impl Workspace {
                 ))
                 .child(label(if state.original["enabled"] == true {
                     "Active"
+                } else if state.original["inputsChanged"] == true {
+                    "Paused · Review to enable"
                 } else {
                     "Inactive"
                 }));
@@ -657,7 +659,7 @@ impl Workspace {
                 state.draft["execution"]["workingDirectory"] = if value == "project" {
                     json!({"base":"project","path":"."})
                 } else {
-                    json!({"base":"repository","id":value,"path":"."})
+                    json!({"base":"repository","id":value})
                 };
                 if value != "project" {
                     let repos = state.draft["execution"]["repositories"]
@@ -668,7 +670,7 @@ impl Workspace {
                     }
                 }
             }
-            "provider" => {
+            "provider" if state.draft["execution"]["provider"] != value => {
                 state.draft["execution"]["provider"] = json!(value);
                 let defaults = inferay_core::provider_config::resolve(&json!({"agentKind":value}));
                 state.set("model", &defaults.model);

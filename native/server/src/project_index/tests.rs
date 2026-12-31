@@ -1230,3 +1230,80 @@ fn unchanged_refresh_preserves_rows_and_moved_ids_replace_old_sources() {
     assert_eq!(view.automations[0].file.id, first_id);
     assert!(view.issues.is_empty());
 }
+
+#[test]
+fn saving_inference_settings_keeps_only_existing_approved_schedules() {
+    let (profile, project, _) = fixture();
+    let root = profile.path().join("projects").join(&project);
+    let mut job: Value = serde_json::from_slice(
+        &fs::read(root.join("plugins/daily/automations/daily.json")).unwrap(),
+    )
+    .unwrap();
+    let ids = [
+        uuid::Uuid::new_v4().to_string(),
+        uuid::Uuid::new_v4().to_string(),
+    ];
+    for id in &ids {
+        job["id"] = json!(id);
+        files::write(
+            &root,
+            &format!("automations/{id}/automation.json"),
+            job.to_string().as_bytes(),
+            None,
+        )
+        .unwrap();
+    }
+    let mut db = Connection::open_in_memory().unwrap();
+    create_schema(&db).unwrap();
+    refresh(&mut db, profile.path(), &[]).unwrap();
+    for id in &ids {
+        let inputs = execution_inputs(&db, profile.path(), id, &[]).unwrap();
+        approve_fixture(
+            &db,
+            profile.path(),
+            id,
+            &hash(&serde_json::to_vec(&inputs).unwrap()),
+            true,
+            &[],
+        )
+        .unwrap();
+    }
+    let path = format!("automations/{}/automation.json", ids[1]);
+    let previous = hash(&fs::read(root.join(&path)).unwrap());
+    job["execution"]["model"] = json!("gpt-5");
+    job["execution"]["reasoningLevel"] = json!("low");
+    let saved = save_definition(
+        &mut db,
+        profile.path(),
+        &project,
+        &path,
+        job.to_string().as_bytes(),
+        Some(&previous),
+        &[],
+    )
+    .unwrap();
+    for id in &ids {
+        let inputs = approved_inputs(&db, profile.path(), id, true, &[]).unwrap();
+        assert_eq!(
+            inputs["execution"]["reasoningLevel"],
+            if id == &ids[1] {
+                json!("low")
+            } else {
+                Value::Null
+            }
+        );
+    }
+    job["execution"]["instructions"] = json!("Different task");
+    save_definition(
+        &mut db,
+        profile.path(),
+        &project,
+        &path,
+        job.to_string().as_bytes(),
+        Some(&saved),
+        &[],
+    )
+    .unwrap();
+    assert!(approved_inputs(&db, profile.path(), &ids[1], true, &[]).is_err());
+    assert!(approved_inputs(&db, profile.path(), &ids[0], true, &[]).is_ok());
+}

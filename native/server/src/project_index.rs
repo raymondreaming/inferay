@@ -100,9 +100,38 @@ pub(crate) fn save_definition(
     files::managed_path(profile, &format!("projects/{project}/project.json"), true)?;
     let globals = skills.iter().map(|s| format!("global:{}", s.id)).collect();
     files::validate_write(&root, path, bytes, &globals)?;
-    let hash = files::write(&root, path, bytes, expected_hash)?;
+    // A host edit can carry the existing schedule across presentation and
+    // inference settings only. Predict the exact new fingerprint from the
+    // approved snapshot. Refresh still checks every file and binding.
+    let mut carry = None;
+    if let Some(previous) = expected_hash
+        && path.starts_with("automations/")
+        && let Ok(definition) = parse::<AutomationDefinition>(path, bytes)
+        && path == format!("automations/{}/automation.json", definition.id)
+        && matches!(definition.execution, DefinitionExecution::Agent { .. })
+        && let Ok(mut inputs) = execution_inputs(db, profile, &definition.id, skills)
+        && inputs["projectId"] == project
+        && inputs["files"][path] == previous
+        && inputs["automation"]["execution"]["kind"] == "agent"
+    {
+        let updated = serde_json::to_value(&definition)?;
+        let old_hash = hash(&serde_json::to_vec(&inputs)?);
+        inputs["automation"]["name"] = updated["name"].clone();
+        for field in ["model", "reasoningLevel"] {
+            inputs["automation"]["execution"][field] = updated["execution"][field].clone();
+            inputs["execution"][field] = updated["execution"][field].clone();
+        }
+        if inputs["automation"] == updated {
+            inputs["files"][path] = json!(hash(bytes));
+            carry = Some((definition.id, old_hash, hash(&serde_json::to_vec(&inputs)?)));
+        }
+    }
+    let saved = files::write(&root, path, bytes, expected_hash)?;
+    if let Some((id, old, new)) = carry {
+        db.execute("UPDATE automation_state SET approved_hash=? WHERE automation_id=? AND enabled=1 AND inputs_changed=0 AND approved_hash=?", params![new,id,old])?;
+    }
     refresh(db, profile, skills)?;
-    Ok(hash)
+    Ok(saved)
 }
 
 /// The host saves membership and machine-local bindings in one operation. Validate

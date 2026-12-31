@@ -23,9 +23,12 @@ fn idle(s: &Workspace) -> bool {
     s.project_pages.task.is_none() && !s.project_pages.mutating
 }
 
-#[test]
-fn project_pages_save_review_and_preserve_conflicting_drafts() {
-    let _serial = crate::task::testing::serial();
+fn automation_workspace() -> (
+    tempfile::TempDir,
+    Arc<crate::backend::Backend>,
+    String,
+    Runtime<Workspace>,
+) {
     let profile = tempfile::tempdir().unwrap();
     let backend = crate::backend::RUNTIME
         .block_on(crate::backend::Backend::connect(profile.path().into()))
@@ -44,6 +47,57 @@ fn project_pages_save_review_and_preserve_conflicting_drafts() {
         "{:?}",
         rt.state.project_pages.error
     );
+    (profile, backend, project, rt)
+}
+
+#[test]
+fn switching_automations_flushes_the_previous_selection_and_preserves_effort() {
+    let _serial = crate::task::testing::serial();
+    let (_profile, _backend, _project, mut rt) = automation_workspace();
+    let mut create = |name: &str| {
+        rt.update(|s, _| {
+            s.edit_automation(None, Some((name, "Read files", Some(86400))));
+            s.save_automation();
+        });
+        pump(&mut rt, idle);
+        rt.state.project_pages.selected.clone().unwrap()
+    };
+    let a = create("First");
+    let b = create("Second");
+    for (id, effort) in [(&a, "low"), (&b, "high")] {
+        rt.update(|s, _| s.choose_automation_option("reasoning", effort));
+        let (x, y) = rt.find(&format!("automation-{id}")).unwrap();
+        rt.pointer_down(x, y);
+        rt.pointer_up(x, y);
+        pump(&mut rt, idle);
+        assert_eq!(rt.state.project_pages.selected.as_ref(), Some(id));
+    }
+    assert_eq!(rt.state.project_pages.text("reasoning"), "low");
+    let rows = list(&rt.state.project_pages.data["catalog"], "automations");
+    for (id, effort) in [(a, "high"), (b, "low")] {
+        let item = rows.iter().find(|a| a["file"]["id"] == id).unwrap();
+        assert_eq!(
+            item["file"]["definition"]["execution"]["reasoningLevel"],
+            effort
+        );
+        assert_eq!(item["enabled"], false);
+    }
+    rt.update(|s, _| {
+        let repo = uuid::Uuid::new_v4().to_string();
+        s.choose_automation_option("target", &repo);
+        let draft = s.automation_definition().unwrap();
+        assert_eq!(
+            draft["execution"]["workingDirectory"],
+            json!({"base":"repository","id":repo})
+        );
+        serde_json::from_value::<inferay_core::project_files::AutomationDefinition>(draft).unwrap();
+    });
+}
+
+#[test]
+fn project_pages_save_review_and_preserve_conflicting_drafts() {
+    let _serial = crate::task::testing::serial();
+    let (_profile, backend, project, mut rt) = automation_workspace();
     rt.update(|s, _| {
         s.edit_automation(None, Some(("Review", "Inspect project changes.", None)));
         s.save_automation();

@@ -28,6 +28,7 @@ impl Workspace {
                 self.edit_automation(Some(current), None);
             } else {
                 self.project_pages.original["enabled"] = current["enabled"].clone();
+                self.project_pages.original["inputsChanged"] = current["inputsChanged"].clone();
                 self.queue_automation_save();
             }
         } else {
@@ -74,6 +75,9 @@ impl Workspace {
             draft["may"] = json!([]);
         }
         let state = &mut self.project_pages;
+        state.automation_save = None;
+        state.pending_automation = None;
+        state.review = None;
         state.selected = Some(text(&draft, "id"));
         state.original = automation.unwrap_or(Value::Null);
         state.draft = draft.clone();
@@ -141,7 +145,10 @@ impl Workspace {
                 ("model", "model"),
                 ("reasoning", "reasoningLevel"),
             ] {
-                draft["execution"][key] = json!(state.text(field));
+                let value = state.text(field);
+                if !value.is_empty() || !draft["execution"][key].is_null() {
+                    draft["execution"][key] = json!(value);
+                }
             }
             draft["execution"]["timeoutSeconds"] =
                 json!(state.text("timeout").parse::<u64>().unwrap_or(0));
@@ -175,15 +182,20 @@ impl Workspace {
         {
             return;
         }
+        self.project_pages.automation_save = None;
         let Ok(draft) = self.automation_definition() else {
             return;
         };
         if draft == self.project_pages.automation_baseline {
             return;
         }
+        let id = self.project_pages.selected.clone();
         self.project_pages.automation_save = Some(crate::task::spawn(
             async { tokio::time::sleep(std::time::Duration::from_millis(650)).await },
-            |s: &mut Workspace, _, _| {
+            move |s: &mut Workspace, _, _| {
+                if s.project_pages.selected != id || s.project_pages.page != Some("Automations") {
+                    return;
+                }
                 s.project_pages.automation_save = None;
                 if s.project_pages.mutating {
                     s.queue_automation_save();
@@ -203,9 +215,9 @@ impl Workspace {
         }
         if self.project_pages.screen == "detail"
             && !self.project_pages.original.is_null()
-            && self
+            && !self
                 .automation_definition()
-                .is_ok_and(|d| d != self.project_pages.automation_baseline)
+                .is_ok_and(|d| d == self.project_pages.automation_baseline)
         {
             if self.project_pages.error.is_none() {
                 self.save_automation();
@@ -216,6 +228,10 @@ impl Workspace {
         true
     }
     pub(super) fn save_automation(&mut self) {
+        if self.project_pages.mutating {
+            return;
+        }
+        self.project_pages.automation_save = None;
         let draft = match self.automation_definition() {
             Ok(draft) => draft,
             Err(error) => {
@@ -517,6 +533,8 @@ impl Workspace {
                     .on_press(move |s: &mut Workspace| {
                         if s.automation_can_leave() {
                             s.edit_automation(Some(item.clone()), None);
+                        } else if s.project_pages.screen == "detail" && s.project_pages.mutating {
+                            s.project_pages.pending_automation = Some(text(&item["file"], "id"));
                         }
                     }),
             )

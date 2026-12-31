@@ -44,6 +44,7 @@ pub(crate) struct State {
     pub(crate) automation_submitted: Value,
     pub(crate) automation_configure: bool,
     pub(crate) automation_menu: Option<&'static str>,
+    pending_automation: Option<String>,
     pub(crate) automation_save: Option<Task>,
     pub(crate) viewport_width: f32,
     pub(crate) original: Value,
@@ -97,6 +98,7 @@ impl State {
             automation_submitted: Value::Null,
             automation_configure: false,
             automation_menu: None,
+            pending_automation: None,
             automation_save: None,
             viewport_width: 1400.,
             original: Value::Null,
@@ -424,7 +426,10 @@ impl Workspace {
                 s.project_pages.task = None;
                 s.project_pages.mutating = false;
                 match result {
-                    Err(error) => s.project_pages.error = Some(error.to_string()),
+                    Err(error) => {
+                        s.project_pages.pending_automation = None;
+                        s.project_pages.error = Some(error.to_string());
+                    }
                     Ok(value) => s.project_response(target, value, tx),
                 }
             },
@@ -436,6 +441,9 @@ impl Workspace {
             "catalog" => {
                 state.data = value;
                 if state.page == Some("Automations") && state.screen == "detail" {
+                    if state.pending_automation.is_some() && self.automation_can_leave() {
+                        self.project_pages.selected = self.project_pages.pending_automation.take();
+                    }
                     self.sync_automation_selection();
                 }
                 if self.project_pages.page == Some("Memory") {
@@ -453,6 +461,13 @@ impl Workspace {
                 let definition = state.automation_submitted.take();
                 state.automation_baseline = definition.clone();
                 state.original["file"] = json!({"id":definition["id"],"definition":definition,"sourcePath":value["sourcePath"],"sourceHash":value["sourceHash"]});
+                if let Some(rows) = state.data["catalog"]["automations"].as_array_mut()
+                    && let Some(row) = rows
+                        .iter_mut()
+                        .find(|a| a["file"]["id"] == definition["id"])
+                {
+                    row["file"] = state.original["file"].clone();
+                }
                 state.screen = "detail";
                 state.notice = None;
                 self.reload_project_page();
@@ -505,6 +520,7 @@ impl Workspace {
                     && state.review.is_none()
                     && state.confirmation.is_none()
                     && state.task.is_none()
+                    && state.error.is_none()
                 {
                     s.reload_project_page();
                 }
