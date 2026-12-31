@@ -1,6 +1,7 @@
 mod appearance;
 mod database;
 mod panels;
+mod share;
 mod skills;
 #[cfg(test)]
 mod tests;
@@ -67,6 +68,14 @@ static SECTIONS: &[Section] = &[
         &["skills"],
     ),
     (
+        "share",
+        "Agents",
+        "Share",
+        &icons::SEND,
+        "Export skills and automations as one file for a teammate or another agent.",
+        &["share"],
+    ),
+    (
         "database",
         "Advanced",
         "Database",
@@ -104,6 +113,8 @@ pub(crate) struct State {
     assigning: bool,
     adding_server: bool,
     skill: Option<String>,
+    /// Items ticked on the Share page, as `skill:<id>` or `automation:<id>`.
+    share: HashSet<String>,
     delete_skill: bool,
     database: String,
     table: String,
@@ -154,6 +165,7 @@ impl State {
             assigning: false,
             adding_server: false,
             skill: None,
+            share: HashSet::new(),
             delete_skill: false,
             database: "projects".into(),
             table: String::new(),
@@ -399,6 +411,7 @@ async fn fetch_part(backend: &Backend, part: &'static str, refresh: bool) -> any
             value
         }
         "skills" => get("/api/prompts").await?,
+        "share" => get("/api/share").await?,
         "database" => get("/api/databases").await?,
         "workspace" => get("/api/config/search-folders").await?,
         _ => unreachable!(),

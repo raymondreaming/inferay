@@ -47,6 +47,7 @@ impl Workspace {
                 "workspace" => self.folder_settings(data),
                 "github" => self.github_settings(data),
                 "skills" => self.skills_settings(),
+                "share" => self.share_settings(data),
                 "database" => self.database_settings(),
                 _ => col(),
             });

@@ -197,6 +197,7 @@
 																				"list",
 																				"listAutomations",
 																				"readAutomation",
+																				"importShare",
 																				"help",
 																				"command"
 																			]
@@ -212,6 +213,21 @@
 																		},
 																		"command": {
 																			"type": "object"
+																		},
+																		"path": {
+																			"type": "string",
+																			"description": "importShare: absolute path of the shared .inferay.json file"
+																		},
+																		"item": {
+																			"type": "integer",
+																			"description": "importShare: item number from the bundle listing"
+																		},
+																		"repositories": {
+																			"type": "object",
+																			"description": "importShare: optional map from a repository name in the bundle to a repository ID in the target project",
+																			"additionalProperties": {
+																				"type": "string"
+																			}
 																		}
 																	},
 																	"required": ["action"],
@@ -226,6 +242,14 @@
 																					]
 																				}
 																			}
+																		},
+																		{
+																			"properties": {
+																				"action": {
+																					"const": "importShare"
+																				}
+																			},
+																			"required": ["path"]
 																		},
 																		{
 																			"properties": {

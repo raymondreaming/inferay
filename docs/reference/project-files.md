@@ -457,3 +457,9 @@ capturing or viewing an intent. Never include credentials in an intent payload.
 `inferay_projects` with `action: "listAutomations"` searches every project in the local profile; optional `query` and `projectId` narrow the results. `action: "readAutomation"` with the returned `id` reads the complete definition, source path and current source hash. This discovers files present on this machine; it does not synchronize computers. The ordinary `list` action also points agents to this discovery action.
 
 For standalone jobs, propose `saveDefinition` with the existing project ID, path, UUID and `expectedHash` from `automation.file.sourceHash`. The existing automation card requires user Save; the tool does not save or enable execution. For plugin-owned jobs, use `readPlugin` with the returned plugin ID and propose `updatePlugin` using that library revision and the changed definition file. Both flows reject stale revisions.
+
+### Sharing skills and automations
+
+Settings → Share exports chosen custom skills and standalone automations as one `.inferay.json` file (schema `inferay.share/1`) in Downloads. Custom skills an automation uses are included automatically. Automations that use library tools, project files or library skills belong to one project and are not offered.
+
+Dropping the file into a chat installs it: the agent calls `inferay_projects` with `action: "importShare"` and the file's `path` to list the items, then once per `item` to show that item's ordinary skill or automation approval card. The card contents come from the file, never from the model. Each imported automation gets a new UUID, its skills are matched to the receiver's skills by command, and its repositories are matched to the target project's repositories by name (or by an explicit `repositories` name-to-ID map). An automation can only be proposed once its skills are saved, and it stays off until reviewed and activated.

@@ -4060,3 +4060,90 @@ async fn a_chats_account_folder_reaches_claude_and_switching_accounts_starts_a_n
         ""
     );
 }
+
+#[tokio::test]
+async fn shared_bundle_installs_on_another_profile_through_approval_cards() {
+    let project = |root: &Path, repository: &str| {
+        let (id, repo) = (
+            uuid::Uuid::new_v4().to_string(),
+            uuid::Uuid::new_v4().to_string(),
+        );
+        let directory = root.join("projects").join(&id);
+        std::fs::create_dir_all(&directory).unwrap();
+        crate::project_definitions::write(&directory, "project.json", json!({"schema":"inferay.project/1","id":id,"name":"Studio","description":"","instructions":"","repositories":[{"id":repo,"name":repository}]}).to_string().as_bytes(), None).unwrap();
+        (id, repo)
+    };
+    let skill = json!({"name":"Daily","command":"daily","description":"Daily review","promptTemplate":"Review the day"});
+    let sender = tempfile::tempdir().unwrap();
+    let (sender_project, sender_repo) = project(sender.path(), "app");
+    let source = runtime(sender.path());
+    let skill_id = source
+        .prompts
+        .lock()
+        .await
+        .create(skill.as_object().unwrap(), 7)
+        .unwrap()
+        .id;
+    let id = uuid::Uuid::new_v4().to_string();
+    source.command(ProjectFileCommand::SaveDefinition {
+        project_id: sender_project,
+        path: format!("automations/{id}/automation.json"),
+        content: json!({"schema":"inferay.automation/1","id":id,"name":"Daily briefing","trigger":{"kind":"manual"},"overlap":"skip","execution":{"kind":"agent","provider":"codex","instructions":"Summarize","skills":[format!("global:{skill_id}")],"resources":[],"repositories":[sender_repo],"workingDirectory":{"base":"project","path":"."},"timeoutSeconds":300},"may":["read_repositories"]}).to_string(),
+        expected_hash: None,
+    }, true).await.unwrap();
+    let choices = crate::share::choices(&source).await.unwrap();
+    assert_eq!(choices["automations"][0]["portable"], true);
+    // Only the automation is chosen; the skill it uses comes along.
+    let bundle = crate::share::export(&source, &json!({"automations":[id]}))
+        .await
+        .unwrap();
+    assert_eq!(bundle["skills"][0]["command"], "daily");
+    let file = sender.path().join("share.inferay.json");
+    std::fs::write(&file, bundle.to_string()).unwrap();
+
+    let receiver = tempfile::tempdir().unwrap();
+    let (target_project, target_repo) = project(receiver.path(), "App");
+    let target = runtime(receiver.path());
+    let handle = crate::agent_runner::AgentProcessHandle::with_skills(target.prompts.clone())
+        .with_projects(target.clone());
+    let import = |item: Option<u64>| {
+        handle.call_tool(
+            "inferay_projects",
+            json!({"action":"importShare","path":file,"item":item,"projectId":target_project}),
+        )
+    };
+    let (listing, _) = import(None).await.unwrap();
+    assert_eq!(listing["items"][0]["status"], "new");
+    assert_eq!(listing["items"][1]["kind"], "automation");
+    assert!(
+        import(Some(1)).await.unwrap_err().contains("/daily"),
+        "An automation waits for its skill"
+    );
+    let (_, card) = import(Some(0)).await.unwrap();
+    assert_eq!(card.unwrap()["promptTemplate"], "Review the day");
+    let local = target
+        .prompts
+        .lock()
+        .await
+        .create(skill.as_object().unwrap(), 99)
+        .unwrap()
+        .id;
+    assert_eq!(
+        import(Some(0)).await.unwrap().0["status"],
+        "already installed"
+    );
+    let (_, card) = import(Some(1)).await.unwrap();
+    let command: ProjectFileCommand =
+        serde_json::from_value(card.unwrap()["command"].clone()).unwrap();
+    let ProjectFileCommand::SaveDefinition { content, .. } = &command else {
+        panic!("expected an automation proposal")
+    };
+    let saved: Value = serde_json::from_str(content).unwrap();
+    assert_ne!(saved["id"], id, "Imports never reuse the sender's identity");
+    assert_eq!(
+        saved["execution"]["skills"],
+        json!([format!("global:{local}")])
+    );
+    assert_eq!(saved["execution"]["repositories"], json!([target_repo]));
+    target.command(command, true).await.unwrap();
+}

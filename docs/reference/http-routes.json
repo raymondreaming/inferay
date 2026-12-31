@@ -76,6 +76,7 @@
 		"/api/projects/run-chat": ["POST"],
 		"/api/prompts": ["GET", "POST"],
 		"/api/prompts/proposal": ["POST"],
+		"/api/share": ["GET", "POST"],
 		"/api/upload-temp": ["POST"],
 		"/api/video": ["GET", "HEAD"],
 		"/api/workspace/dock": ["POST"],

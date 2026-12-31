@@ -321,6 +321,7 @@ impl AgentProcessHandle {
                                         projects.discover_automations(None,None,Some(id.to_owned())).await.map(|v|(v,None)).map_err(|e|e.to_string())
                                     },
                                     Some("list") => projects.catalog(args["projectId"].as_str().map(str::to_owned),None).await.map(|v| { let mut value = json!(v); value["automationDiscovery"] = json!({"action":"listAutomations","scope":"Search all local projects; optional query and projectId"}); (value,None) }).map_err(|e|e.to_string()),
+                                    Some("importShare") => crate::share::import(projects, &args).await,
                                     Some("help") => Ok((json!({"commands":include_str!("project_commands.json")}),None)),
                                     Some("command") => match serde_json::from_value::<inferay_core::project_files::ProjectFileCommand>(args["command"].clone()) {
                                         Ok(command @ (inferay_core::project_files::ProjectFileCommand::CreatePlugin {..} | inferay_core::project_files::ProjectFileCommand::UpdatePlugin {..})) => {
@@ -338,7 +339,7 @@ impl AgentProcessHandle {
                                         Ok(command) => projects.command(command,false).await.map(|v|(v,None)).map_err(|e|e.to_string()),
                                         Err(error) => Err(error.to_string()),
                                     },
-                                    _ => Err("Use list, listAutomations, readAutomation, help, or command".into()),
+                                    _ => Err("Use list, listAutomations, readAutomation, importShare, help, or command".into()),
                                 }
             } else {
                 Err("Project tools unavailable".into())

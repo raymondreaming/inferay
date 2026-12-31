@@ -11,6 +11,7 @@ use files::{image_content_type, is_image_extension};
 mod agent_context_store;
 use inferay_presentation::git_actions;
 mod settings_store;
+mod share;
 mod workspace_dock;
 mod workspace_panels;
 mod workspace_store;
@@ -567,6 +568,15 @@ async fn dispatch_api(state: &ServerState, path: &str, request: Request) -> ApiR
         ("/api/client-storage", "GET") => get_client_storage(state, request).await,
         ("/api/client-storage", "POST" | "PUT") => update_client_storage(state, request).await,
         ("/api/config/search-folders", "GET") => get_search_folders(state, request).await,
+        ("/api/share", "GET") => share::choices(&state.projects)
+            .await
+            .map_err(|e| api_error(StatusCode::BAD_REQUEST, e)),
+        ("/api/share", "POST") => {
+            let chosen: Value = api_body(request).await?;
+            share::export(&state.projects, &chosen)
+                .await
+                .map_err(|e| api_error(StatusCode::BAD_REQUEST, e))
+        }
         ("/api/prompts", "GET") => list_prompts(state, request).await,
         ("/api/prompts/proposal", "POST") => skill_proposal(state, request).await,
         ("/api/prompts", "POST") => create_prompt(state, request).await,
